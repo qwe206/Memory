@@ -146,10 +146,7 @@ test('new chat after archive saves all three batches through 90 in the main book
   const notifications = [];
   h.fixture.notify.success = message => notifications.push(['success', message]);
   h.fixture.notify.error = (message, title, options) => notifications.push(['error', message, options]);
-  await h.hist.checkAndTriggerAutoSummary();
-  await h.hist.checkAndTriggerAutoSummary();
-  assert.equal(await h.hist.readGoldenLedgerProgress('book'), 60);
-  h.failSave();
+  h.onGenerate(() => { if (h.requests.length === 3) h.failSave(); });
   await h.hist.checkAndTriggerAutoSummary();
   assert.equal(await h.hist.readGoldenLedgerProgress('book'), 60);
   assert(notifications.some(([kind, message, options]) => kind === 'error' && /61～90/.test(message) && options?.timeOut === 0));
@@ -328,7 +325,7 @@ test('rollback during generation discards the obsolete draft and respects the ne
   const h=await rollbackHarness(635);h.onGenerate(()=>{h.books.book.entries[0].content=savedLedger(570);});
   await h.hist.checkAndTriggerAutoSummary();assert.equal(h.books.book.entries[0].content,savedLedger(570));
   assert.equal(h.requests.length,1);h.onGenerate(null);await h.hist.checkAndTriggerAutoSummary();
-  assert.match(h.books.book.entries[0].content,/【571楼至600楼详细总结记录】/);assert.doesNotMatch(h.books.book.entries[0].content,/【601楼至630楼详细总结记录】/);
+  assert.match(h.books.book.entries[0].content,/【571楼至600楼详细总结记录】/);assert.match(h.books.book.entries[0].content,/【601楼至630楼详细总结记录】/);
 });
 
 test('generation failure and write failure preserve manually edited 570 and allow retry',async()=>{
@@ -437,4 +434,34 @@ test('conflicting active summaries are preserved instead of overwritten', async 
 });
 test('legacy fresh stories without afterArchive no longer create a story book', () => {
   assert.equal(story.storyWorldbook({fresh:true,id:'legacy'},'book'),'book');
+});
+
+
+test('one automatic event drains full batches and keeps the partial tail plus retention', async () => {
+  const h=await rollbackHarness(674); h.books.book.entries[0].content=savedLedger(570);
+  await h.hist.checkAndTriggerAutoSummary();
+  assert.equal(h.requests.length,3);
+  assert.equal(await h.hist.readGoldenLedgerProgress('book'),660);
+  await h.hist.checkAndTriggerAutoSummary(); assert.equal(h.requests.length,3);
+});
+test('automatic catch-up rejects overlapping events and stops when disabled during a batch', async () => {
+  const h=await rollbackHarness(695); h.books.book.entries[0].content=savedLedger(570);
+  h.onGenerate(async()=>{ await h.hist.checkAndTriggerAutoSummary(); h.settings.historiographySmallAutoEnable=false; });
+  await h.hist.checkAndTriggerAutoSummary();
+  assert.equal(h.requests.length,1); assert.equal(await h.hist.readGoldenLedgerProgress('book'),600);
+  h.onGenerate(null); h.settings.historiographySmallAutoEnable=true;
+  await h.hist.checkAndTriggerAutoSummary();
+  assert.equal(await h.hist.readGoldenLedgerProgress('book'),690);
+});
+test('chat switch stops catch-up without saving the old draft to another chat', async () => {
+  const h=await rollbackHarness(695); h.books.book.entries[0].content=savedLedger(570);
+  h.onGenerate(()=>h.change('B'));
+  await assert.rejects(h.hist.checkAndTriggerAutoSummary(),/聊天或归档状态/);
+  assert.equal(h.requests.length,1); assert.equal(await h.hist.readGoldenLedgerProgress('book'),570);
+});
+test('vector-only saves do not loop over an unchanged worldbook cursor', async () => {
+  const h=await rollbackHarness(695); h.books.book.entries[0].content=savedLedger(570);
+  h.settings.historiographyWriteToLorebook=false; h.settings.historiographyIngestToRag=true;
+  await h.hist.checkAndTriggerAutoSummary();
+  assert.equal(h.requests.length,1); assert.equal(await h.hist.readGoldenLedgerProgress('book'),570);
 });

@@ -88,41 +88,41 @@ async function cleanSummaryBookMetadata(bookName, assertContext) {
   });
 }
 
+const automaticSummaryRuns = new Set();
 export async function checkAndTriggerAutoSummary() {
-  if (isExpeditionRunning) {
-    return;
-  }
-
+  const key = chatKey(getContext());
+  if (isExpeditionRunning || automaticSummaryRuns.has(key)) return;
   const settings = extension_settings[extensionName];
   if (!settings.historiographySmallAutoEnable) return;
   const initial = captureMemoryContext();
-  const threshold = Number(settings.historiographySmallTriggerThreshold);
-  if(!Number.isInteger(threshold)||threshold<1)throw new Error('每次总结楼层数必须是大于0的整数。');
-
-  const context = getContext();
-  let targetLorebookName = null;
-  targetLorebookName = await getTargetLorebookName();
-  initial();
-
-  if (!targetLorebookName) return;
-
-  await cleanSummaryBookMetadata(targetLorebookName, initial);
-
-  const characterCount = await readGoldenLedgerProgress(targetLorebookName);
-  initial();
-  const currentChatLength = context.chat.length;
-  const retentionCount = settings.historiographyRetentionCount ?? 5;
-  const summarizableLength = currentChatLength - retentionCount;
-  const unsummarizedCount = summarizableLength - characterCount;
-
-  if (unsummarizedCount >= threshold) {
-    const batchSize = threshold;
-    const startFloor = characterCount + 1;
-    const endFloor = startFloor + batchSize - 1;
-    
-    console.log(`[大史官] 自动小总结已触发，处理 ${startFloor} 至 ${endFloor} 楼。`);
-    await executeManualSummary(startFloor, endFloor, true);
-  }
+  automaticSummaryRuns.add(key);
+  try {
+    const targetLorebookName = await getTargetLorebookName();
+    initial();
+    if (!targetLorebookName || getMemoryStoryContext().story?.archived) return;
+    await cleanSummaryBookMetadata(targetLorebookName, initial);
+    while (extension_settings[extensionName].historiographySmallAutoEnable && !isExpeditionRunning && !isMemoryRecovering()) {
+      initial();
+      if (getMemoryStoryContext().story?.archived) return;
+      if (await getTargetLorebookName() !== targetLorebookName) return;
+      initial();
+      const currentSettings = extension_settings[extensionName];
+      const threshold = Number(currentSettings.historiographySmallTriggerThreshold);
+      const retention = Number(currentSettings.historiographyRetentionCount ?? 5);
+      if (!Number.isInteger(threshold) || threshold < 1) throw new Error('每次总结楼层数必须是大于0的整数。');
+      if (!Number.isInteger(retention) || retention < 0) throw new Error('保留楼层数必须是非负整数。');
+      const progress = await readGoldenLedgerProgress(targetLorebookName);
+      initial();
+      if (getContext().chat.length - retention - progress < threshold) return;
+      const endFloor = progress + threshold;
+      const saved = await executeManualSummary(progress + 1, endFloor, true);
+      initial();
+      if (!saved) return;
+      // Vector-only saves or an unchanged cursor must not repeat the same batch.
+      if (await readGoldenLedgerProgress(targetLorebookName) !== endFloor) return;
+      initial();
+    }
+  } finally { automaticSummaryRuns.delete(key); }
 }
 
 export async function getAvailableWorldbooks() {
