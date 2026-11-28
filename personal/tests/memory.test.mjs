@@ -28,6 +28,8 @@ async function harness(vectorize=false){
  h.bases=[];
  const fixture={...ledger,...names,...recovery,...regeneration,...story,...chatSource,syncMemoryStoryProgress:()=>null,getMemoryStoryContext:()=>({offset:0}),resolveMemoryStoryWorldbook:name=>name,noteMemoryStoryProgress:()=>{},captureMemoryStoryState:async()=>null,archiveMemoryStory:()=>{},restoreMemoryStory:()=>({undo(){}}),timelineReference:()=>'',notify:{info(){},warning(){},error(){},success(){}},extensionName:'test',extension_settings:{test:{ngmsEnabled:true,historiographySilent:true}},getContext:()=>({characterId:0,chatId:h.chatId || 'original-chat',chat:h.chat,name1:'用户',name2:'角色'}),characters:[],world_names:['book'],
   loadWorldInfo:async()=>structuredClone(h.book),saveWorldInfo:async(_,book)=>{h.book=structuredClone(book);if(h.failWorldSave){h.failWorldSave=false;return false;}},saveBook:async(_,book)=>{h.book=structuredClone(book)},withLoreLock:async(_,fn)=>fn(),getChatIdentifier:async()=> 'char-preview',
+  default: { worldInfoCache: new Map() },
+  confirmStoryLedgerWrite:async(_ctx,_book,content)=>{assert.equal(names.findActiveSummary(h.book)?.content,content);},
   saveLedgerBackup:async(...args)=>{if(h.failBackup)throw new Error('quota');h.backups.push(args)},
   getPresetPrompts:async()=>[],getMixedOrder:()=>[{type:'conditional',id:'coreContent'}],generateRandomSeed:()=> 'seed',
   callAI:async messages=>{(h.routes ||= []).push('main');h.requests.push(messages);return `main-${h.requests.length}`},
@@ -225,6 +227,7 @@ test('regeneration keeps original input, adds first draft only for supplied inst
  await h.regenerate({requirements:'  ',firstDraft});request=h.requests.at(-1);
  assert(!request.some(m=>m.role==='assistant'));assert(request.some(m=>m.content.includes('new-1')));
  h.settings.historiographySilent=false;
+ h.settings.lorebookTarget='character_main';h.fixture.characters[0]={data:{extensions:{world:'book'}}};
  const pending=h.module.executeManualSummary(91,92,true);await new Promise(resolve=>setImmediate(resolve));
  await h.regenerate({requirements:'保留关键对话',firstDraft:h.firstDraft});request=h.requests.at(-1);
  assert(request.some(m=>m.content.includes('【第 91 楼】')));assert(request.at(-1).content.includes('保留关键对话'));

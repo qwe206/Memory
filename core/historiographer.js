@@ -180,6 +180,7 @@ async function performManualSummary(startFloor, endFloor, isAuto = false, { sile
     const match = ledgerContent.match(PROGRESS_SEAL_REGEX);
     if (ledgerContent && !match) throw new Error('总结缺少进度标记，请先检查世界书。');
     if (match && startFloor <= Number(match[1])) throw new Error('这个范围已包含已保存的小总结，请从尚未总结的楼层开始。');
+    if (startFloor !== Number(match?.[1] || 0) + 1) throw new Error(`总结范围不连续，请从第 ${Number(match?.[1] || 0) + 1} 楼开始，避免遗漏中间楼层。`);
     const source = { ...origin, storyId: getMemoryStoryContext().story?.id, ledgerContent, worldbook,
       fingerprint: storyChatFingerprint(origin.chat, startFloor, endFloor) };
     const success = await new Promise((resolve) => { (async () => {
@@ -491,7 +492,7 @@ async function writeSummary(summary, startFloor, endFloor, toastTitle, assertCon
 
     if (!shouldWriteToLorebook && !shouldIngestToRag) {
         toastr.warning("“写入总结”和“存入向量知识库”均未启用，总结任务已完成但未保存。", toastTitle);
-        return !source?.storyId;
+        return false;
     }
 
     let ragSaved = false;
@@ -829,6 +830,7 @@ export async function executeExpedition() {
         return;
     }
 
+    const assertContext = captureMemoryContext();
     isExpeditionRunning = true;
     manualStopRequested = false;
     document.dispatchEvent(new CustomEvent('amily2-expedition-state-change', { detail: { isRunning: true } }));
@@ -839,10 +841,13 @@ export async function executeExpedition() {
 
         let targetLorebookName = null;
         targetLorebookName = await getTargetLorebookName();
+        assertContext();
             if (!targetLorebookName) throw new Error('请先选择总结世界书。');
 
         const summarizedCount = await readGoldenLedgerProgress(targetLorebookName);
-        const retentionCount = settings.historiographyRetentionCount ?? 5;
+        assertContext();
+        const retentionCount = Number(settings.historiographyRetentionCount ?? 5);
+        if (!Number.isInteger(retentionCount) || retentionCount < 0) throw new Error('保留楼层数必须是非负整数。');
         const totalHistory = context.chat.length;
         const summarizableLength = totalHistory - retentionCount;
         const remainingHistory = summarizableLength - summarizedCount;
@@ -860,6 +865,7 @@ export async function executeExpedition() {
         let currentProgress = summarizedCount;
 
         for (let i = 0; i < totalBatches; i++) {
+            assertContext();
             if (manualStopRequested) {
                 toastr.warning("批量总结已暂停，可以稍后继续。", "已暂停");
                 break;
@@ -880,8 +886,12 @@ export async function executeExpedition() {
                 break;
             }
 
+            assertContext();
             const success = await executeManualSummary(startFloor, endFloor, false);
+            assertContext();
             if (success) {
+                if (await readGoldenLedgerProgress(targetLorebookName) !== endFloor) throw new Error('世界书进度未确认更新，批量总结已停止，未跳过待处理楼层。');
+                assertContext();
                 currentProgress = endFloor;
             } else {
                 toastr.warning(`批量总结因第 ${i + 1} 批次任务失败而中止。`, "批量总结中止");
@@ -896,7 +906,7 @@ export async function executeExpedition() {
 
     } catch (error) {
         console.error("[大史官-远征失败]", error);
-        toastr.error("批量总结失败，任务已停止，可以稍后继续。", "批量总结失败");
+        toastr.error(`批量总结已停止：${error.message}`, "批量总结失败");
     } finally {
         isExpeditionRunning = false;
         document.dispatchEvent(new CustomEvent('amily2-expedition-state-change', { detail: { isRunning: false, manualStop: manualStopRequested } }));
@@ -1194,13 +1204,16 @@ export async function vectorizeRetainedLedgerHistory(worldbook, loreKey) {
 function saveLedgerIfUnchanged(bookName, key, original, content, assertContext) {
  return withLoreLock(`memory-refinement:${bookName}`, async () => {
   assertContext();
-  const fresh = await loadWorldInfo(bookName);
+  const fresh = structuredClone(await loadWorldInfo(bookName));
   assertContext();
   if (fresh?.entries?.[key]?.content !== original) throw new Error('总结生成期间原条目发生变化，请重新操作。');
   fresh.entries[key].content = content;
-  const saved = await saveWorldInfo(bookName, fresh, true);
-  if (saved === false) throw new Error('世界书保存失败，本地备份与预览保留。');
-  if (getMemoryStoryContext().story) await confirmStoryLedgerWrite(getContext(), bookName, content, () => WorldInfo.worldInfoCache?.delete(bookName));
+  try {
+   const saved = await saveWorldInfo(bookName, fresh, true);
+   if (saved === false) throw new Error('世界书保存失败，本地备份与预览保留。');
+   await confirmStoryLedgerWrite(getContext(), bookName, content, () => WorldInfo.worldInfoCache?.delete(bookName));
+   assertContext();
+  } catch (error) { WorldInfo.worldInfoCache?.delete(bookName); throw error; }
  });
 }
 function captureMemoryContext() {

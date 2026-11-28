@@ -465,3 +465,41 @@ test('vector-only saves do not loop over an unchanged worldbook cursor', async (
   await h.hist.checkAndTriggerAutoSummary();
   assert.equal(h.requests.length,1); assert.equal(await h.hist.readGoldenLedgerProgress('book'),570);
 });
+
+
+test('manual ranges cannot skip unsummarized floors or advance the seal past a gap', async () => {
+ const h=await harness();await h.hist.getTargetLorebookName();
+ h.chats.A=Array.from({length:95},(_,n)=>({mes:`floor-${n+1}`,is_user:false}));
+ const before=structuredClone(h.books);
+ assert.equal(await h.hist.executeManualSummary(61,90,true),false);
+ assert.deepEqual(h.books,before);assert.equal(h.requests.length,0);
+ assert.equal(await h.hist.executeManualSummary(31,60,true),true);
+ assert.equal(await h.hist.executeManualSummary(61,90,true),true);
+});
+test('batch initialization stops if the chat switches while worldbook progress is loading', async () => {
+ const h=await rollbackHarness(695);h.books.book.entries[0].content=savedLedger(570);
+ const src=await read('core/historiographer.js');const ast=parse(src,{ecmaVersion:'latest',sourceType:'module'});
+ const node=ast.body.map(n=>n.declaration||n).find(n=>n.type==='FunctionDeclaration'&&n.id.name==='executeExpedition');
+ let active='A',calls=0;const notices=[];
+ const fixture={isExpeditionRunning:false,manualStopRequested:false,captureMemoryContext:()=>{const start=active;return()=>{if(active!==start)throw new Error('chat changed');};},document:{dispatchEvent(){}},CustomEvent:class{},extension_settings:{test:h.settings},extensionName:'test',getContext:()=>({chat:h.chats.A}),getTargetLorebookName:async()=> 'book',readGoldenLedgerProgress:async()=>{active='B';return 570;},executeManualSummary:async()=>{calls++;return true;},toastr:{info(){},warning(){},success(){},error:m=>notices.push(m)},console};
+ const keys=Object.keys(fixture);const execute=new Function(...keys,src.slice(node.start,node.end)+';return executeExpedition;')(...keys.map(k=>fixture[k]));
+ await execute();assert.equal(calls,0);assert(notices.some(m=>m.includes('chat changed')));
+});
+test('failed large-summary save does not mutate the loaded cached entry and invalidates cache', async () => {
+ const src=await read('core/historiographer.js');const ast=parse(src,{ecmaVersion:'latest',sourceType:'module'});
+ const node=ast.body.find(n=>n.type==='FunctionDeclaration'&&n.id.name==='saveLedgerIfUnchanged');
+ const book={entries:{0:{content:'original'}}},invalidated=[];
+ const fixture={withLoreLock:async(_,fn)=>fn(),loadWorldInfo:async()=>book,saveWorldInfo:async()=>false,confirmStoryLedgerWrite:async()=>{throw new Error('unexpected confirmation');},WorldInfo:{worldInfoCache:{delete:name=>invalidated.push(name)}}};
+ const keys=Object.keys(fixture);const save=new Function(...keys,src.slice(node.start,node.end)+';return saveLedgerIfUnchanged;')(...keys.map(k=>fixture[k]));
+ await assert.rejects(save('book',0,'original','replacement',()=>{}),/保存失败/);
+ assert.equal(book.entries[0].content,'original');assert.deepEqual(invalidated,['book']);
+});
+
+test('switching chat during the inter-batch delay prevents the second batch', async () => {
+ const src=await read('core/historiographer.js'),ast=parse(src,{ecmaVersion:'latest',sourceType:'module'});
+ const node=ast.body.map(n=>n.declaration||n).find(n=>n.type==='FunctionDeclaration'&&n.id.name==='executeExpedition');
+ let chat='A',progress=0,calls=0;const notices=[];
+ const fixture={isExpeditionRunning:false,manualStopRequested:false,captureMemoryContext:()=>{const initial=chat;return()=>{if(chat!==initial)throw new Error('chat changed during delay');};},document:{dispatchEvent(){}},CustomEvent:class{},extension_settings:{test:{historiographySmallTriggerThreshold:30,historiographyRetentionCount:5}},extensionName:'test',getContext:()=>({chat:Array(95)}),getTargetLorebookName:async()=> 'book',readGoldenLedgerProgress:async()=>progress,executeManualSummary:async(start,end)=>{calls++;progress=end;return true;},setTimeout:fn=>{chat='B';fn();},toastr:{info(){},warning(){},success(){},error:m=>notices.push(m)},console};
+ const keys=Object.keys(fixture),run=new Function(...keys,src.slice(node.start,node.end)+';return executeExpedition;')(...keys.map(k=>fixture[k]));
+ await run();assert.equal(calls,1);assert.equal(progress,30);assert(notices.some(m=>m.includes('chat changed during delay')));
+});
