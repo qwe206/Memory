@@ -503,3 +503,25 @@ test('switching chat during the inter-batch delay prevents the second batch', as
  const keys=Object.keys(fixture),run=new Function(...keys,src.slice(node.start,node.end)+';return executeExpedition;')(...keys.map(k=>fixture[k]));
  await run();assert.equal(calls,1);assert.equal(progress,30);assert(notices.some(m=>m.includes('chat changed during delay')));
 });
+
+test('opening during character loading does not report an unbound book or cache a missing target', async () => {
+ const h=await harness();const character=h.fixture.characters[0];
+ delete h.fixture.characters[0];
+ assert.equal(await h.hist.getTargetLorebookName(),null);
+ await h.hist.checkAndTriggerAutoSummary();assert.equal(h.requests.length,0);
+ assert.equal(await h.hist.executeManualSummary(1,30,true),false);
+ assert.equal(h.requests.length,0);
+ h.fixture.characters[0]=character;
+ assert.equal(await h.hist.getTargetLorebookName(),'book');
+ assert.equal(await h.hist.executeManualSummary(31,35,true),true);
+});
+test('live character binding takes precedence over an older imported character list', async () => {
+ const h=await harness();const context=h.fixture.getContext();
+ context.characters[0].data={extensions:{world:'live-book'}};
+ // The harness context returns fresh objects; use an isolated resolver with real code.
+ const src=await read('core/historiographer.js'),ast=parse(src,{ecmaVersion:'latest',sourceType:'module'});
+ const node=ast.body.map(n=>n.declaration||n).find(n=>n.type==='FunctionDeclaration'&&n.id.name==='getTargetLorebookName');
+ const fixture={extension_settings:{test:{lorebookTarget:'character_main'}},extensionName:'test',getContext:()=>context,characters:[{data:{extensions:{world:'stale-book'}}}],chatKey:()=> 'chat',resolveMainSummaryWorldbook:async name=>name};
+ const keys=Object.keys(fixture),resolve=new Function(...keys,src.slice(node.start,node.end)+';return getTargetLorebookName;')(...keys.map(k=>fixture[k]));
+ assert.equal(await resolve(),'live-book');
+});

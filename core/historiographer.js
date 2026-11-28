@@ -174,6 +174,7 @@ async function performManualSummary(startFloor, endFloor, isAuto = false, { sile
     if(!Number.isInteger(startFloor)||!Number.isInteger(endFloor)||startFloor<1||endFloor<startFloor||endFloor>length){toastr.warning('请选择有效的起止楼层。');return false;}
     const assertContext = captureMemoryContext();
     const worldbook = await getTargetLorebookName(); assertContext();
+    if (!worldbook) throw new Error('当前聊天的总结世界书尚未就绪，请等角色加载完成后重试，并检查世界书设置。');
     if (worldbook) await cleanSummaryBookMetadata(worldbook, assertContext);
     const ledgerContent = worldbook ? findActiveSummary(await loadWorldInfo(worldbook))?.content || '' : '';
     assertContext();
@@ -1007,7 +1008,8 @@ export async function getTargetLorebookName() {
     let targetLorebookName = null;
     switch (settings.lorebookTarget) {
         case "character_main":
-            targetLorebookName = characters[context.characterId]?.data?.extensions?.world;
+            targetLorebookName = context.characters?.[context.characterId]?.data?.extensions?.world
+                ?? characters[context.characterId]?.data?.extensions?.world;
             return resolveMainSummaryWorldbook(targetLorebookName);
         case "dedicated":
             const chatIdentifier = await getChatIdentifier();
@@ -1019,7 +1021,9 @@ export async function getTargetLorebookName() {
 }
 
 async function resolveMainSummaryWorldbook(mainBook) {
-    if (!mainBook) throw new Error('当前角色未绑定主世界书，请先绑定主世界书。');
+    // UI and background refreshes also run while the character is loading.
+    // Absence at this instant is not proof that the user has not bound a book.
+    if (!mainBook) return null;
     const current = getMemoryStoryContext().story;
     if (current?.archived) return current.worldbook || mainBook;
     if (!current?.worldbook || current.worldbook === mainBook) return resolveMemoryStoryWorldbook(mainBook);
@@ -1219,7 +1223,7 @@ function saveLedgerIfUnchanged(bookName, key, original, content, assertContext) 
 function captureMemoryContext() {
  const identify = () => {
   const ctx = getContext();
-  return JSON.stringify([ctx.characterId, ctx.groupId, ctx.chatId ?? ctx.getCurrentChatId?.(), extension_settings[extensionName].historiographyWorldbookOverrides?.[chatKey(ctx)], extension_settings[extensionName].lorebookTarget, characters[ctx.characterId]?.data?.extensions?.world]);
+  return JSON.stringify([ctx.characterId, ctx.groupId, ctx.chatId ?? ctx.getCurrentChatId?.(), extension_settings[extensionName].historiographyWorldbookOverrides?.[chatKey(ctx)], extension_settings[extensionName].lorebookTarget, ctx.characters?.[ctx.characterId]?.data?.extensions?.world ?? characters[ctx.characterId]?.data?.extensions?.world]);
  };
  const initial = identify(), revision = getRecoveryRevision();
  return () => { if (identify() !== initial || revision !== getRecoveryRevision()) throw new Error('聊天或归档状态已变化，操作停止；原总结保留。'); };
