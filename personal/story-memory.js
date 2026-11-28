@@ -42,9 +42,9 @@ export function setStoryBindings(state, owner, chatId, references) {
 }
 export function storyWorldbook(story, fallback) {
   if (!story || !fallback) return fallback;
-  // A closed story already has a disabled archive entry. Its successor belongs
-  // in the selected book, while previously assigned books retain their data.
-  story.worldbook ||= story.fresh && !story.afterArchive ? `${fallback} · 剧情-${story.id}` : fallback;
+  // Never invent a worldbook for a story. Existing bindings are migrated with
+  // their saved summary by the worldbook resolver before being changed.
+  story.worldbook ||= fallback;
   return story.worldbook;
 }
 export function archiveStory(state, owner, chatId, snapshot) {

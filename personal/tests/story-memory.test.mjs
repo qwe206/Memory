@@ -24,7 +24,7 @@ async function harness() {
   const ctx = () => ({ characterId: 0, chatId, getCurrentChatId: () => chatId, characters: [{ name: 'role', avatar: 'role.png' }], chat: chats[chatId], getRequestHeaders: () => ({}), extensionSettings: { 'hanlinyuan-rag-core': ragSettings } });
   const chunks = new Map();
   const owner = binding.bindingOwner(ctx());
-  const funcs = ['getChatMemoryBindingContext','getMemoryStoryContext','resolveMemoryStoryWorldbook','captureMemoryStoryState','archiveMemoryStory','restoreMemoryStory','bindingFingerprint'];
+  const funcs = ['getChatMemoryBindingContext','getMemoryStoryContext','resolveMemoryStoryWorldbook','setMemoryStoryWorldbook','captureMemoryStoryState','archiveMemoryStory','restoreMemoryStory','bindingFingerprint'];
   const ragSource = await read('core/rag-processor.js'), ast = parse(ragSource, { ecmaVersion: 'latest', sourceType: 'module' });
   const declarations = ast.body.map(n => n.declaration || n).filter(n => n.type === 'FunctionDeclaration' && funcs.includes(n.id.name)).map(n => ragSource.slice(n.start,n.end)).join('\n');
   const ragFixture = { ...binding, ...story, GLOBAL_SCOPE_ID:'_global',getLocalKnowledgeBases:()=>state.knowledgeBases.role,getGlobalKnowledgeBases:()=>state.knowledgeBases._global,getCharacterStableId:()=> 'role',settings: ragSettings, context: ctx(), SillyTavern: { getContext: ctx }, getChatId: () => chatId, saveSettings() {},
@@ -32,12 +32,14 @@ async function harness() {
   const keys = Object.keys(ragFixture);
   const rag = new Function(...keys, declarations + ';return {' + funcs.join(',') + '};')(...keys.map(key => ragFixture[key]));
   const fixture = { ...ledger,...names,...recovery,...rag,...regeneration,...story,...chatSource,
+    default: { worldInfoCache: new Map() },
     confirmStoryLedgerWrite:async(_context,name,content)=>{assert.equal(names.findActiveSummary(books[name])?.content,content);},
     readStoryChat: async (_context, file) => { if (failRead && file !== chatId) throw new Error('historical chat unavailable'); return chats[file]; },
     extensionName: 'test', extension_settings: { test: rootSettings }, getContext: ctx,
     characters: [{ data: { extensions: { world: 'book' } } }], world_names: ['book'],
     notify: { info() {}, warning(...args) { console.warn(...args); }, error(...args) { console.error(...args); }, success() {} },
     loadWorldInfo: async name => structuredClone(books[name] || null),
+    createWorldInfoEntry: (_name, book) => { const uid = Math.max(-1, ...Object.keys(book.entries).map(Number)) + 1; return book.entries[uid] = { uid }; },
     saveWorldInfo: async (name, book) => { if (failSave) { failSave = false; return false; } books[name] = structuredClone(book); if (changeOnSave) { chatId = changeOnSave; changeOnSave = null; } return true; },
     withLoreLock: async (_name, action) => action(), saveLedgerBackup: async (...args) => {backups.push(structuredClone(args));},
     captureMemoryVisibility: () => recovery.captureVisibility(ctx()),
@@ -391,4 +393,48 @@ test('legacy independent-chat toggle cannot change current collection selection 
   assert.equal(await get(),'same-collection');settings.retrieval.independentChatMemoryEnabled=false;assert.equal(await get(),'same-collection');
   assert.deepEqual(settings.chatMemoryBindings,before);
   const html=await read('assets/memory-knowledge/hanlinyuan.html');assert.doesNotMatch(html,/hly-independent-chat-memory|独立聊天记忆/);
+});
+
+async function misplacedSummary() {
+  const h = await harness();
+  await h.hist.getTargetLorebookName();
+  await h.hist.archiveCurrentLedger();
+  h.change('B');
+  h.current().worldbook = 'book · 剧情-old';
+  delete h.current().afterArchive;
+  h.books[h.current().worldbook] = { entries: { 7: { uid: 7, comment: names.SUMMARY_NAME, disable: false, content: savedLedger(60) } } };
+  h.fixture.world_names.push(h.current().worldbook);
+  return h;
+}
+test('legacy assigned book migrates saved progress into main book and continues 61-90', async () => {
+  const h = await misplacedSummary();
+  const old = structuredClone(h.books['book · 剧情-old']), archive = structuredClone(h.books.book.entries[0]);
+  h.chats.B = Array.from({length:95}, (_,n) => ({mes:`floor-${n+1}`,is_user:false}));
+  assert.equal(await h.hist.getTargetLorebookName(), 'book');
+  assert.equal(h.current().worldbook, 'book');
+  assert.equal(await h.hist.readGoldenLedgerProgress('book'), 60);
+  await h.hist.checkAndTriggerAutoSummary();
+  assert.match(names.findActiveSummary(h.books.book).content, /【61楼至90楼详细总结记录】/);
+  assert.deepEqual(h.books['book · 剧情-old'],old);
+  assert.deepEqual(h.books.book.entries[0],archive);
+  assert.equal(Object.keys(h.books.book.entries).length,2);
+});
+test('migration save failure keeps old binding and retries without losing progress', async () => {
+  const h = await misplacedSummary(); h.failSave();
+  await assert.rejects(h.hist.getTargetLorebookName(), /失败/);
+  assert.equal(h.current().worldbook,'book · 剧情-old');
+  assert.equal(names.findActiveSummary(h.books.book),null);
+  assert.equal(await h.hist.getTargetLorebookName(),'book');
+  assert.equal(await h.hist.readGoldenLedgerProgress('book'),60);
+});
+test('conflicting active summaries are preserved instead of overwritten', async () => {
+  const h = await misplacedSummary();
+  h.books.book.entries[4]={uid:4,comment:names.SUMMARY_NAME,content:savedLedger(30)};
+  const before=structuredClone(h.books);
+  await assert.rejects(h.hist.getTargetLorebookName(),/不同的活动总结/);
+  assert.deepEqual(h.books,before);
+  assert.equal(h.current().worldbook,'book · 剧情-old');
+});
+test('legacy fresh stories without afterArchive no longer create a story book', () => {
+  assert.equal(story.storyWorldbook({fresh:true,id:'legacy'},'book'),'book');
 });

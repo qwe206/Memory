@@ -22,7 +22,7 @@ import { saveBook as loreSaveBook, withLoreLock } from "./lore-service.js";
 import { extensionName } from "../utils/settings.js";
 import { getChatIdentifier } from "./lore.js";
 import { compatibleWriteToLorebook } from "./tavernhelper-compatibility.js";
-import { captureMemoryKnowledgeState, restoreMemoryKnowledgeState, ingestTextToHanlinyuan, getMemoryStoryContext, resolveMemoryStoryWorldbook, captureMemoryStoryState, archiveMemoryStory, restoreMemoryStory } from "./rag-processor.js";
+import { captureMemoryKnowledgeState, restoreMemoryKnowledgeState, ingestTextToHanlinyuan, getMemoryStoryContext, resolveMemoryStoryWorldbook, setMemoryStoryWorldbook, captureMemoryStoryState, archiveMemoryStory, restoreMemoryStory } from "./rag-processor.js";
 import { showSummaryModal, showHtmlModal } from "../ui/page-window.js";
 import { getPresetPrompts, getMixedOrder } from '../PresetSettings/index.js';
 import { callAI, generateRandomSeed } from "./api.js";
@@ -998,7 +998,7 @@ export async function getTargetLorebookName() {
     switch (settings.lorebookTarget) {
         case "character_main":
             targetLorebookName = characters[context.characterId]?.data?.extensions?.world;
-            break;
+            return resolveMainSummaryWorldbook(targetLorebookName);
         case "dedicated":
             const chatIdentifier = await getChatIdentifier();
             if (!chatIdentifier || chatIdentifier === 'unknown_chat_timeout') throw new Error('无法确定聊天标识，请在世界书设置中选择旧书。');
@@ -1006,6 +1006,47 @@ export async function getTargetLorebookName() {
             break;
     }
     return resolveMemoryStoryWorldbook(targetLorebookName);
+}
+
+async function resolveMainSummaryWorldbook(mainBook) {
+    if (!mainBook) throw new Error('当前角色未绑定主世界书，请先绑定主世界书。');
+    const current = getMemoryStoryContext().story;
+    if (current?.archived) return current.worldbook || mainBook;
+    if (!current?.worldbook || current.worldbook === mainBook) return resolveMemoryStoryWorldbook(mainBook);
+    const assertContext = captureMemoryContext();
+    return withLoreLock('memory-main-book:' + mainBook, async () => {
+        assertContext();
+        const { story } = getMemoryStoryContext();
+        const previousBook = story?.worldbook;
+        // Archived chats retain their archive location for recovery.
+        if (story?.archived) return previousBook || mainBook;
+        if (!previousBook || previousBook === mainBook) return resolveMemoryStoryWorldbook(mainBook);
+        const oldBook = await loadWorldInfo(previousBook); assertContext();
+        // An unavailable existing book must not silently reset saved progress.
+        if (!oldBook && world_names.includes(previousBook)) throw new Error(`无法读取《${previousBook}》，未切换总结位置，请重试。`);
+        const source = findActiveSummary(oldBook);
+        if (source) {
+            const target = structuredClone(await loadWorldInfo(mainBook)); assertContext();
+            if (!target) throw new Error('无法读取角色主世界书，原总结保留，请重试。');
+            const active = findActiveSummary(target);
+            if (active && active.content !== source.content) throw new Error(`主世界书与《${previousBook}》都有不同的活动总结，未覆盖任何内容；请先确认要保留的活动条目。`);
+            if (!active) {
+                const entry = createWorldInfoEntry(mainBook, target);
+                const uid = entry.uid;
+                Object.assign(entry, structuredClone(source), { uid, disable: false });
+                if (await saveWorldInfo(mainBook, target, true) === false) {
+                    WorldInfo.worldInfoCache?.delete(mainBook);
+                    throw new Error('总结复制到主世界书失败，原书和进度保留。');
+                }
+            }
+            await confirmStoryLedgerWrite(getContext(), mainBook, source.content, () => WorldInfo.worldInfoCache?.delete(mainBook));
+            assertContext();
+            reloadEditor(mainBook);
+            toastr.success(`已有总结和进度已接回主世界书《${mainBook}》，原书保留作为备份。`, '总结位置修复', { timeOut: 10000 });
+        }
+        assertContext(); setMemoryStoryWorldbook(mainBook);
+        return mainBook;
+    });
 }
 
 function archiveSnapshot(worldbook) {
