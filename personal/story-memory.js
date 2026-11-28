@@ -11,7 +11,7 @@ export function enterStory(state, owner, chatId, length = 0, id = () => `${Date.
     if (prior && !prior.archived && !existing?.length) story = prior;
     else {
       const storyId = id();
-      story = state.stories[storyId] = { id: storyId, owner, archived: false, fresh: Boolean(prior), references: structuredClone(existing || []), files: {} };
+      story = state.stories[storyId] = { id: storyId, owner, archived: false, fresh: Boolean(prior), afterArchive: Boolean(prior?.archived), references: structuredClone(existing || []), files: {} };
     }
     state.storyChats[key] = story.id;
   }
@@ -42,7 +42,9 @@ export function setStoryBindings(state, owner, chatId, references) {
 }
 export function storyWorldbook(story, fallback) {
   if (!story || !fallback) return fallback;
-  story.worldbook ||= story.fresh ? `${fallback} · 剧情-${story.id}` : fallback;
+  // A closed story already has a disabled archive entry. Its successor belongs
+  // in the selected book, while previously assigned books retain their data.
+  story.worldbook ||= story.fresh && !story.afterArchive ? `${fallback} · 剧情-${story.id}` : fallback;
   return story.worldbook;
 }
 export function archiveStory(state, owner, chatId, snapshot) {

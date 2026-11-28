@@ -572,18 +572,18 @@ async function writeSummary(summary, startFloor, endFloor, toastTitle, assertCon
             if (success) {
                 if (source?.storyId) await confirmStoryLedgerWrite(getContext(), targetLorebookName, expectedContent, () => WorldInfo.worldInfoCache?.delete(targetLorebookName));
                 assertContext();
-                toastr.success(`总结已写入世界书。`, `${toastTitle} - 世界书`);
+                toastr.success(`第 ${startFloor}～${endFloor} 楼总结已保存到《${targetLorebookName}》。`, `${toastTitle} - 世界书`, { timeOut: 10000 });
                 executeAutoHide(); // 总结成功后立即触发自动隐藏
                 return true;
             } else {
                 WorldInfo?.worldInfoCache?.delete(targetLorebookName);
-                // 错误已在 compatibleWriteToLorebook 内部处理和记录
+                toastr.error(`第 ${startFloor}～${endFloor} 楼总结未能保存到《${targetLorebookName}》，请重试此范围。`, toastTitle, { timeOut: 0, extendedTimeOut: 0, closeButton: true });
                 return false;
             }
 
         } catch (error) {
             console.error(`[大史官] ${toastTitle}写入国史馆失败:`, error);
-            toastr.error(`写入世界书时发生错误: ${error.message}`, "世界书");
+            toastr.error(`第 ${startFloor}～${endFloor} 楼总结未确认保存：${error.message}`, "世界书", { timeOut: 0, extendedTimeOut: 0, closeButton: true });
             return false;
         }
     }

@@ -79,7 +79,7 @@ test('A archive, B fresh, C automatically inherits B, archive C and restore exac
   const aBook = await h.hist.getTargetLorebookName(); h.add('A-memory',[1,2]);
   assert.equal(await h.hist.archiveCurrentLedger(),true);
   const archivedA = structuredClone(h.books[aBook].entries[0].amily3Archive);
-  h.change('B'); const bBook = await h.hist.getTargetLorebookName(); assert.notEqual(bBook,aBook);
+  h.change('B'); const bBook = await h.hist.getTargetLorebookName(); assert.equal(bBook,aBook);
   assert.deepEqual(h.current().references,[]); assert.equal(await h.hist.executeManualSummary(1,30,true),true);
   h.add('B-memory',[11,12]); const bStoryId = h.current().id;
   h.change('C'); assert.equal(h.current().id,bStoryId); assert.equal(await h.hist.getTargetLorebookName(),bBook);
@@ -91,7 +91,7 @@ test('A archive, B fresh, C automatically inherits B, archive C and restore exac
   assert.match(names.findActiveSummary(h.books[bBook]).content,/【31楼至60楼详细总结记录】/);
   assert.doesNotMatch(names.findActiveSummary(h.books[bBook]).content,/来源聊天文件|MemoryFiles/);
   h.add('C-memory',[21]); assert.equal(await h.hist.archiveCurrentLedger(),true);
-  const archive = Object.values(h.books[bBook].entries).find(row=>row.amily3Archive?.story);
+  const archive = Object.values(h.books[bBook].entries).find(row=>row.amily3Archive?.story?.archiveChat === 'C');
   assert.equal(archive.amily3Archive.story.archiveChat,'C');
   assert.deepEqual(archive.amily3Archive.story.references.map(ref=>ref.collectionId),['role_B-memory','role_C-memory']);
   h.chunks.get('B-memory').push(999);
@@ -107,9 +107,10 @@ test('A archive, B fresh, C automatically inherits B, archive C and restore exac
   assert.equal(names.findActiveSummary(h.books[bBook]).content,requestsBefore,'old raw messages are not summarized again after cross-file recovery');
   assert.deepEqual(h.books[aBook].entries[0].amily3Archive, archivedA);
   assert(h.current().id!==bStoryId,'restore creates a branch and preserves old files');
-  assert.deepEqual(Object.keys(h.books[bBook].entries),['0'],'cross-file recovery reuses the archived entry');
-  assert.equal(h.books[bBook].entries[0].disable,false);
-  assert.equal(h.books[bBook].entries[0].uid,archive.uid);
+  assert.deepEqual(Object.keys(h.books[bBook].entries),['0','1'],'cross-file recovery reuses the archived entry and preserves the previous archive');
+  assert.equal(h.books[bBook].entries[0].disable,true);
+  assert.equal(h.books[bBook].entries[1].disable,false);
+  assert.equal(h.books[bBook].entries[1].uid,archive.uid);
 });
 
 test('archiving in place and refreshing or auto-checking does not recreate a summary entry', async () => {
@@ -131,6 +132,39 @@ test('archiving in place and refreshing or auto-checking does not recreate a sum
   assert.equal(await h.hist.archiveCurrentLedger(),false);
   assert.deepEqual(h.books[book],archived);
   assert.equal(h.requests.length,0);
+});
+
+test('new chat after archive saves all three batches through 90 in the main book and retries a failed final batch', async () => {
+  const h = await harness();
+  await h.hist.getTargetLorebookName();
+  assert.equal(await h.hist.archiveCurrentLedger(), true);
+  const archived = structuredClone(h.books.book.entries[0]);
+  h.change('B');
+  h.chats.B = Array.from({ length: 95 }, (_, n) => ({ mes: `new-story-floor-${n + 1}`, is_user: false }));
+  const notifications = [];
+  h.fixture.notify.success = message => notifications.push(['success', message]);
+  h.fixture.notify.error = (message, title, options) => notifications.push(['error', message, options]);
+  await h.hist.checkAndTriggerAutoSummary();
+  await h.hist.checkAndTriggerAutoSummary();
+  assert.equal(await h.hist.readGoldenLedgerProgress('book'), 60);
+  h.failSave();
+  await h.hist.checkAndTriggerAutoSummary();
+  assert.equal(await h.hist.readGoldenLedgerProgress('book'), 60);
+  assert(notifications.some(([kind, message, options]) => kind === 'error' && /61～90/.test(message) && options?.timeOut === 0));
+  assert(!notifications.some(([kind, message]) => kind === 'success' && /61～90/.test(message)));
+  await h.hist.checkAndTriggerAutoSummary();
+  const active = names.findActiveSummary(h.books.book);
+  for (const range of ['1楼至30楼', '31楼至60楼', '61楼至90楼']) assert(active.content.includes(range));
+  assert.equal(await h.hist.readGoldenLedgerProgress('book'), 90);
+  assert(notifications.some(([kind, message]) => kind === 'success' && /61～90.*《book》/.test(message)));
+  assert.deepEqual(h.books.book.entries[0], archived);
+  assert.deepEqual(Object.keys(h.books), ['book']);
+});
+
+test('already assigned separate story books remain accessible after the routing fix', () => {
+  const existing = { fresh: true, afterArchive: true, id: 'existing', worldbook: 'book · 剧情-existing' };
+  assert.equal(story.storyWorldbook(existing, 'book'), 'book · 剧情-existing');
+  assert.equal(story.storyWorldbook({ fresh: true, afterArchive: true, id: 'new' }, 'book'), 'book');
 });
 
 test('failed worldbook archive leaves storyline open and next file still inherits it', async () => {
