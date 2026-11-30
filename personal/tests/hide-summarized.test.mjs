@@ -5,6 +5,9 @@ import { createRequire } from 'node:module';
 const {parse}=createRequire(import.meta.url)('acorn');
 const source=await fs.readFile(new URL('../../core/autoHideManager.js',import.meta.url),'utf8');
 const tree=parse(source,{ecmaVersion:'latest',sourceType:'module'});
+const bindingURL='data:text/javascript;base64,'+Buffer.from(await fs.readFile(new URL('../chat-memory-bindings.js',import.meta.url),'utf8')).toString('base64');
+const storySource=(await fs.readFile(new URL('../story-memory.js',import.meta.url),'utf8')).replace("'./chat-memory-bindings.js'",JSON.stringify(bindingURL));
+const {storyHideProgress}=await import('data:text/javascript;base64,'+Buffer.from(storySource).toString('base64'));
 const code=tree.body.filter(node=>node.type!=='ImportDeclaration').map(node=>source.slice(node.start,node.end)).join('\n');
 
 async function harness(length=605) {
@@ -12,7 +15,7 @@ async function harness(length=605) {
   const settings={autoHideEnabled:false,autoHideSummarizedEnabled:false};
   let chatId='A',revision=0,recovering=false,book='book',progress=570,onRead;
   const context=()=>({chat,characterId:0,chatId});
-  const fixture={getContext:context,extension_settings:{test:settings},extensionName:'test',
+  const fixture={storyHideProgress,getMemoryStoryContext:()=>({story:{files:{A:{length}}},chatFile:chatId}),getContext:context,extension_settings:{test:settings},extensionName:'test',
     chatKey:ctx=>ctx.chatId,isMemoryRecovering:()=>recovering,getRecoveryRevision:()=>revision,
     getTargetLorebookName:async()=>book,readGoldenLedgerProgress:async()=>{await onRead?.();return progress;},
     SlashCommandParser:class {parse(command){return{execute:async()=>{commands.push(command);const [,type,start,end]=command.match(/^\/(hide|unhide) (\d+)-(\d+)$/);for(let i=+start;i<=+end;i++)chat[i].is_system=type==='hide';}};}},
@@ -49,4 +52,17 @@ test('chat switches and archive recovery while reading progress cancel the actio
 test('invalid or unreadable worldbook progress never hides messages',async()=>{
   const h=await harness();h.progress(NaN);await assert.rejects(h.module.executeManualCommand('hide_summarized'),/进度无效/);assert.deepEqual(h.commands,[]);
   h.onRead(()=>{throw new Error('worldbook failed');});await assert.rejects(h.module.executeManualCommand('hide_summarized'),/worldbook failed/);assert.deepEqual(h.commands,[]);
+});
+
+test('new unarchived chat inherits memory but neither automatic nor manual summarized hiding hides its messages',async()=>{
+ const h=await harness(10);h.settings.autoHideSummarizedEnabled=true;h.progress(570);h.switchChat();
+ await h.module.executeAutoHide();await h.module.executeManualCommand('hide_summarized');
+ assert.deepEqual(h.commands,[]);assert(h.chat.every(m=>!m.is_system));
+});
+test('another file needs a contiguous verified prefix and respects a rolled-back seal',()=>{
+ const story={files:{A:{},B:{summarizedThrough:900,skipThrough:900}}};
+ assert.equal(storyHideProgress(story,'B',570),0);
+ story.files.B.verifiedHideThrough=30;
+ assert.equal(storyHideProgress(story,'B',570),30);
+ assert.equal(storyHideProgress(story,'B',20),20);
 });

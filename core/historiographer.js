@@ -1,6 +1,7 @@
 import { beginMemoryRecovery, endMemoryRecovery, isMemoryRecovering, getRecoveryRevision, chatKey } from '../personal/recovery.js';
 import { regenerationMessages } from '../personal/regeneration.js';
 import { readStoryChat, storyChatFingerprint } from '../personal/story-chat-source.js';
+import { recordMemorySummaryVisibility } from './rag-processor.js';
 import { confirmStoryLedgerWrite } from '../personal/story-ledger-write.js';
 import * as WorldInfo from '/scripts/world-info.js';
 import { timelineReference } from '../personal/prompt-style.js';
@@ -574,6 +575,7 @@ async function writeSummary(summary, startFloor, endFloor, toastTitle, assertCon
             if (success) {
                 if (source?.storyId) await confirmStoryLedgerWrite(getContext(), targetLorebookName, expectedContent, () => WorldInfo.worldInfoCache?.delete(targetLorebookName));
                 assertContext();
+                recordMemorySummaryVisibility(chatFile, localStartFloor, localEndFloor);
                 toastr.success(`第 ${startFloor}～${endFloor} 楼总结已保存到《${targetLorebookName}》。`, `${toastTitle} - 世界书`, { timeOut: 10000 });
                 executeAutoHide(); // 总结成功后立即触发自动隐藏
                 return true;

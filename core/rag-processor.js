@@ -170,6 +170,7 @@ export {
     getMemoryStoryContext,
     resolveMemoryStoryWorldbook,
     setMemoryStoryWorldbook,
+    recordMemorySummaryVisibility,
     captureMemoryStoryState,
     archiveMemoryStory,
     restoreMemoryStory,
@@ -739,6 +740,14 @@ function setMemoryStoryWorldbook(name) {
     if (name) story.worldbook = name;
     else delete story.worldbook;
     saveSettings();
+}
+
+function recordMemorySummaryVisibility(chatFile, start, end) {
+    const { story } = getMemoryStoryContext();
+    const file = story?.files?.[chatFile];
+    if (!file) return;
+    const through = file.verifiedHideThrough || 0;
+    if (start === through + 1) { file.verifiedHideThrough = end; saveSettings(); }
 }
 
 

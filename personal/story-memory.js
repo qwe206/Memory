@@ -35,6 +35,14 @@ export function ensureStoryFiles(story) {
 }
 
 export function storyForChat(state, owner, chatId) { return state.stories?.[state.storyChats?.[bindingKey(owner, chatId)]] || null; }
+// Worldbook progress can belong to another file in the same story.
+export function storyHideProgress(story, chatId, progress) {
+  if (!story) return 0;
+  const files = Object.keys(story.files || {});
+  if (files[0] === chatId) return progress;
+  const verified = story.files?.[chatId]?.verifiedHideThrough;
+  return Number.isInteger(verified) && verified >= 0 ? Math.min(progress, verified) : 0;
+}
 export function storyBindings(state, owner, chatId) { return storyForChat(state, owner, chatId)?.references || state.chats?.[bindingKey(owner, chatId)] || []; }
 export function setStoryBindings(state, owner, chatId, references) {
   const story = storyForChat(state, owner, chatId); if (story) story.references = structuredClone(references);

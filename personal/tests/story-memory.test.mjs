@@ -24,7 +24,7 @@ async function harness() {
   const ctx = () => ({ characterId: 0, chatId, getCurrentChatId: () => chatId, characters: [{ name: 'role', avatar: 'role.png' }], chat: chats[chatId], getRequestHeaders: () => ({}), extensionSettings: { 'hanlinyuan-rag-core': ragSettings } });
   const chunks = new Map();
   const owner = binding.bindingOwner(ctx());
-  const funcs = ['getChatMemoryBindingContext','getMemoryStoryContext','resolveMemoryStoryWorldbook','setMemoryStoryWorldbook','captureMemoryStoryState','archiveMemoryStory','restoreMemoryStory','bindingFingerprint'];
+  const funcs = ['getChatMemoryBindingContext','getMemoryStoryContext','resolveMemoryStoryWorldbook','setMemoryStoryWorldbook','recordMemorySummaryVisibility','captureMemoryStoryState','archiveMemoryStory','restoreMemoryStory','bindingFingerprint'];
   const ragSource = await read('core/rag-processor.js'), ast = parse(ragSource, { ecmaVersion: 'latest', sourceType: 'module' });
   const declarations = ast.body.map(n => n.declaration || n).filter(n => n.type === 'FunctionDeclaration' && funcs.includes(n.id.name)).map(n => ragSource.slice(n.start,n.end)).join('\n');
   const ragFixture = { ...binding, ...story, GLOBAL_SCOPE_ID:'_global',getLocalKnowledgeBases:()=>state.knowledgeBases.role,getGlobalKnowledgeBases:()=>state.knowledgeBases._global,getCharacterStableId:()=> 'role',settings: ragSettings, context: ctx(), SillyTavern: { getContext: ctx }, getChatId: () => chatId, saveSettings() {},
@@ -368,7 +368,7 @@ test('actual large-summary save after rollback carries neither provenance nor ca
 
 test('auto hide follows the edited worldbook progress rather than stale per-file completion',async()=>{
   const h=await rollbackHarness();h.books.book.entries[0].content=savedLedger(570);const commands=[];
-  const fixture={...recovery,getContext:h.fixture.getContext,extensionName:'test',extension_settings:{test:{autoHideSummarizedEnabled:true}},readGoldenLedgerProgress:h.hist.readGoldenLedgerProgress,getTargetLorebookName:h.hist.getTargetLorebookName,SlashCommandParser:class{parse(command){commands.push(command);return{execute:async()=>{}};}},notify:{info(){},error(){},success(){}}};
+  const fixture={...recovery,...story,getMemoryStoryContext:h.rag.getMemoryStoryContext,getContext:h.fixture.getContext,extensionName:'test',extension_settings:{test:{autoHideSummarizedEnabled:true}},readGoldenLedgerProgress:h.hist.readGoldenLedgerProgress,getTargetLorebookName:h.hist.getTargetLorebookName,SlashCommandParser:class{parse(command){commands.push(command);return{execute:async()=>{}};}},notify:{info(){},error(){},success(){}}};
   let source=await read('core/autoHideManager.js');const tree=parse(source,{ecmaVersion:'latest',sourceType:'module'});globalThis.__hideFixture=fixture;
   for(const node of [...tree.body].reverse())if(node.type==='ImportDeclaration')source=source.slice(0,node.start)+node.specifiers.map(spec=>`const ${spec.local.name}=globalThis.__hideFixture[${JSON.stringify(spec.imported?.name||'default')}];`).join('\n')+source.slice(node.end);
   const hide=await import(url(source+'\n//# sourceURL=worldbook-hide-test.js'));await hide.executeAutoHide();assert.deepEqual(commands,['/hide 0-569']);

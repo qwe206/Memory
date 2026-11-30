@@ -26,7 +26,7 @@ async function harness(vectorize=false){
  const h={book:{entries:{7:{uid:7,comment:'【敕史局】对话流水总帐',content:append('',1)},9:{content:'unrelated'}}},requests:[],backups:[],vectorize,ingest:async()=>({success:true,count:1})};
  h.chat=Array.from({length:245},()=>({mes:'原始对话',is_user:false}));
  h.bases=[];
- const fixture={...ledger,...names,...recovery,...regeneration,...story,...chatSource,syncMemoryStoryProgress:()=>null,getMemoryStoryContext:()=>({offset:0}),resolveMemoryStoryWorldbook:name=>name,noteMemoryStoryProgress:()=>{},captureMemoryStoryState:async()=>null,archiveMemoryStory:()=>{},restoreMemoryStory:()=>({undo(){}}),timelineReference:()=>'',notify:{info(){},warning(){},error(){},success(){}},extensionName:'test',extension_settings:{test:{ngmsEnabled:true,historiographySilent:true}},getContext:()=>({characterId:0,chatId:h.chatId || 'original-chat',chat:h.chat,name1:'用户',name2:'角色'}),characters:[],world_names:['book'],
+ const fixture={recordMemorySummaryVisibility:()=>{},...ledger,...names,...recovery,...regeneration,...story,...chatSource,syncMemoryStoryProgress:()=>null,getMemoryStoryContext:()=>({offset:0}),resolveMemoryStoryWorldbook:name=>name,noteMemoryStoryProgress:()=>{},captureMemoryStoryState:async()=>null,archiveMemoryStory:()=>{},restoreMemoryStory:()=>({undo(){}}),timelineReference:()=>'',notify:{info(){},warning(){},error(){},success(){}},extensionName:'test',extension_settings:{test:{ngmsEnabled:true,historiographySilent:true}},getContext:()=>({characterId:0,chatId:h.chatId || 'original-chat',chat:h.chat,name1:'用户',name2:'角色'}),characters:[],world_names:['book'],
   loadWorldInfo:async()=>structuredClone(h.book),saveWorldInfo:async(_,book)=>{h.book=structuredClone(book);if(h.failWorldSave){h.failWorldSave=false;return false;}},saveBook:async(_,book)=>{h.book=structuredClone(book)},withLoreLock:async(_,fn)=>fn(),getChatIdentifier:async()=> 'char-preview',
   default: { worldInfoCache: new Map() },
   confirmStoryLedgerWrite:async(_ctx,_book,content)=>{assert.equal(names.findActiveSummary(h.book)?.content,content);},
@@ -258,7 +258,7 @@ test('new timeline defaults retain detailed requirements and migrate previous de
 test('real auto-hide module restores both directions and resolves new summary book names',async()=>{
  const ctx={characterId:1,chatId:'A',chat:[{mes:'a',is_system:true},{mes:'b',is_system:true},{mes:'c',is_system:false}]};
  const commands=[];let readBook,interrupt=false;
- const fixture={...recovery,...names,notify:{},getContext:()=>ctx,extensionName:'test',extension_settings:{test:{autoHideSummarizedEnabled:true,lorebookTarget:'dedicated'}},getTargetLorebookName:async()=> '[amily3]总结-char-test',
+ const fixture={...recovery,...names,...story,getMemoryStoryContext:()=>({story:{files:{A:{}}},chatFile:'A'}),notify:{},getContext:()=>ctx,extensionName:'test',extension_settings:{test:{autoHideSummarizedEnabled:true,lorebookTarget:'dedicated'}},getTargetLorebookName:async()=> '[amily3]总结-char-test',
  readGoldenLedgerProgress:async book=>{readBook=book;if(interrupt){recovery.beginMemoryRecovery();recovery.endMemoryRecovery();}return 1;},SlashCommandParser:class{parse(command){return{execute:async()=>{commands.push(command);const [,kind,start,end]=command.match(/^\/(hide|unhide) (\d+)-(\d+)$/);for(let i=+start;i<=+end;i++)ctx.chat[i].is_system=kind==='hide';}};}}};
  globalThis.__visibilityFixture=fixture;
  let source=await read('core/autoHideManager.js'),tree=parse(source,{ecmaVersion:'latest',sourceType:'module'});
