@@ -3,8 +3,6 @@ import { getContext, extension_settings } from "/scripts/extensions.js";
 import { SlashCommandParser } from "/scripts/slash-commands/SlashCommandParser.js";
 import { extensionName } from "../utils/settings.js";
 import { readGoldenLedgerProgress, getTargetLorebookName } from "./historiographer.js";
-import { getMemoryStoryContext } from './rag-processor.js';
-import { storyHideProgress } from '../personal/story-memory.js';
 import { captureVisibility, visibilityPlan, visibilityCommands, isMemoryRecovering, getRecoveryRevision, chatKey } from '../personal/recovery.js';
 
 export const captureMemoryVisibility = () => captureVisibility(getContext());
@@ -58,8 +56,7 @@ export async function executeAutoHide() {
 
             if (targetLorebookName) {
                 const progress = await readGoldenLedgerProgress(targetLorebookName);
-                const { story, chatFile } = getMemoryStoryContext();
-                const summarizedCount = Math.min(context.chat.length, storyHideProgress(story, chatFile, progress));
+                const summarizedCount = Math.min(context.chat.length, progress);
                 if (summarizedCount > 0) {
                     hideUntilIndex = summarizedCount - 1;
                 }
@@ -113,8 +110,7 @@ export async function executeManualCommand(commandType, params = {}) {
                 toastr.info('聊天或归档状态已变化，本次未执行隐藏。'); return;
             }
             if (!Number.isInteger(progress) || progress < 0) throw new Error('世界书总结进度无效，未隐藏楼层。');
-            const { story, chatFile } = getMemoryStoryContext();
-            const count = Math.min(getContext().chat.length, storyHideProgress(story, chatFile, progress));
+            const count = Math.min(getContext().chat.length, progress);
             if (!count) { toastr.info('世界书中还没有已总结的楼层。'); return; }
             commandString = `/hide 0-${count - 1}`;
             break;

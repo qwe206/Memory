@@ -12,6 +12,7 @@ const load=text=>import('data:text/javascript;base64,'+Buffer.from(text).toStrin
 const ledger=await load(await read('personal/ledger.js'));
 const features=await load(await read('personal/features.js'));
 const names=await load(await read('personal/names.js'));
+const fileProgress = await load((await read('personal/file-summary-progress.js')).replace("'./ledger.js'",JSON.stringify('data:text/javascript;base64,'+Buffer.from(await read('personal/ledger.js')).toString('base64'))));
 const recovery=await load(await read('personal/recovery.js'));
 const regeneration=await load(await read('personal/regeneration.js'));
 const chatSource=await load(await read('personal/story-chat-source.js'));
@@ -26,7 +27,7 @@ async function harness(vectorize=false){
  const h={book:{entries:{7:{uid:7,comment:'【敕史局】对话流水总帐',content:append('',1)},9:{content:'unrelated'}}},requests:[],backups:[],vectorize,ingest:async()=>({success:true,count:1})};
  h.chat=Array.from({length:245},()=>({mes:'原始对话',is_user:false}));
  h.bases=[];
- const fixture={recordMemorySummaryVisibility:()=>{},...ledger,...names,...recovery,...regeneration,...story,...chatSource,syncMemoryStoryProgress:()=>null,getMemoryStoryContext:()=>({offset:0}),resolveMemoryStoryWorldbook:name=>name,noteMemoryStoryProgress:()=>{},captureMemoryStoryState:async()=>null,archiveMemoryStory:()=>{},restoreMemoryStory:()=>({undo(){}}),timelineReference:()=>'',notify:{info(){},warning(){},error(){},success(){}},extensionName:'test',extension_settings:{test:{ngmsEnabled:true,historiographySilent:true}},getContext:()=>({characterId:0,chatId:h.chatId || 'original-chat',chat:h.chat,name1:'用户',name2:'角色'}),characters:[],world_names:['book'],
+ const fixture={recordMemorySummaryVisibility:()=>{},...ledger,...fileProgress,...names,...recovery,...regeneration,...story,...chatSource,syncMemoryStoryProgress:()=>null,getMemoryStoryContext:()=>({offset:0}),resolveMemoryStoryWorldbook:name=>name,noteMemoryStoryProgress:()=>{},captureMemoryStoryState:async()=>null,archiveMemoryStory:()=>{},restoreMemoryStory:()=>({undo(){}}),timelineReference:()=>'',notify:{info(){},warning(){},error(){},success(){}},extensionName:'test',extension_settings:{test:{ngmsEnabled:true,historiographySilent:true}},getContext:()=>({characterId:0,chatId:h.chatId || 'original-chat',chat:h.chat,name1:'用户',name2:'角色'}),characters:[],world_names:['book'],
   loadWorldInfo:async()=>structuredClone(h.book),saveWorldInfo:async(_,book)=>{h.book=structuredClone(book);if(h.failWorldSave){h.failWorldSave=false;return false;}},saveBook:async(_,book)=>{h.book=structuredClone(book)},withLoreLock:async(_,fn)=>fn(),getChatIdentifier:async()=> 'char-preview',
   default: { worldInfoCache: new Map() },
   confirmStoryLedgerWrite:async(_ctx,_book,content)=>{assert.equal(names.findActiveSummary(h.book)?.content,content);},
@@ -35,7 +36,7 @@ async function harness(vectorize=false){
   callAI:async messages=>{(h.routes ||= []).push('main');h.requests.push(messages);return `main-${h.requests.length}`},
   callNgmsAI:async messages=>{(h.routes ||= []).push('ngms');h.requests.push(messages);if(h.failGeneration || h.requests.length > (h.failGenerationAfter ?? Infinity))throw Error('generation failed');return `macro-${h.requests.length}`},
   showSummaryModal:(text,callbacks)=>{h.firstDraft=text;h.regenerate=options=>callbacks.onRegenerate(null,options);h.confirm=async()=>{const result=await callbacks.onConfirm(text);if(result!==false)callbacks.onSaved?.();return result;};h.cancel=()=>callbacks.onCancel?.()},ingestTextToHanlinyuan:(...args)=>h.ingest(...args),
-  compatibleWriteToLorebook:async(book,name,update)=>{h.writeTarget={book,name};if(h.failWrite)return false;h.book.entries[7].content=update(h.book.entries[7].content);return true;},
+  compatibleWriteToLorebook:async(book,name,update,options={})=>{h.writeTarget={book,name};if(h.failWrite)return false;h.book.entries[7].content=update(h.book.entries[7].content);if(options.memorySummaryFiles)h.book.entries[7].memorySummaryFiles=structuredClone(options.memorySummaryFiles);return true;},
   executeAutoHide:()=>{},extractBlocksByTags:()=>[],applyExclusionRules:text=>text,
  };
  fixture.captureMemoryVisibility=()=>recovery.captureVisibility(fixture.getContext());

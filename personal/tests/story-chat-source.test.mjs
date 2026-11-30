@@ -63,3 +63,16 @@ test('server confirmation detects ST false-success saves and clears the stale ca
   persisted='new summary'; await confirmStoryLedgerWrite(context,'book','new summary',()=>{invalidated++;});
   assert.equal(invalidated,1);
 });
+
+test('save confirmation rejects content-only persistence when file cursors were lost',async()=>{
+ const original=globalThis.fetch;let invalidated=0;
+ const files={version:1,ranges:[{file:'B',localStart:1,globalStart:56,count:30}]};
+ try {
+  globalThis.fetch=async()=>({ok:true,json:async()=>({entries:{0:{content:'saved',disable:false}}})});
+  await assert.rejects(confirmStoryLedgerWrite({getRequestHeaders:()=>({})},'book','saved',()=>invalidated++,files),/回读不一致/);
+  assert.equal(invalidated,1);
+  globalThis.fetch=async()=>({ok:true,json:async()=>({entries:{0:{content:'saved',disable:false,memorySummaryFiles:files}}})});
+  await confirmStoryLedgerWrite({getRequestHeaders:()=>({})},'book','saved',()=>invalidated++,files);
+  assert.equal(invalidated,1);
+ } finally {globalThis.fetch=original;}
+});

@@ -2,6 +2,7 @@ import { beginMemoryRecovery, endMemoryRecovery, isMemoryRecovering, getRecovery
 import { regenerationMessages } from '../personal/regeneration.js';
 import { readStoryChat, storyChatFingerprint } from '../personal/story-chat-source.js';
 import { recordMemorySummaryVisibility } from './rag-processor.js';
+import { fileSummaryProgress, appendSummaryFileRange } from '../personal/file-summary-progress.js';
 import { confirmStoryLedgerWrite } from '../personal/story-ledger-write.js';
 import * as WorldInfo from '/scripts/world-info.js';
 import { timelineReference } from '../personal/prompt-style.js';
@@ -57,14 +58,17 @@ const RUNNING_LOG_COMMENT = SUMMARY_NAME;
 
 export async function readGoldenLedgerProgress(targetLorebookName) {
   if (!targetLorebookName) return 0;
+  const assertContext = captureMemoryContext();
+  const { story, chatFile } = getMemoryStoryContext();
   try {
     const bookData = await loadWorldInfo(targetLorebookName);
+    assertContext();
     if (!bookData || !bookData.entries) return 0;
     const ledgerEntry = findActiveSummary(bookData);
     if (!ledgerEntry) return 0;
     const match = ledgerEntry.content.match(PROGRESS_SEAL_REGEX);
     if (!match) throw new Error('旧总结缺少进度标记，未从头开始；请先检查原书。');
-    return parseInt(match[1], 10);
+    return fileSummaryProgress(ledgerEntry, story, chatFile ?? getContext().chatId ?? getContext().getCurrentChatId?.());
   } catch (error) {
     console.error(`[大史官] 阅览《${targetLorebookName}》天机时出错:`, error);
     throw error;
@@ -177,13 +181,16 @@ async function performManualSummary(startFloor, endFloor, isAuto = false, { sile
     const worldbook = await getTargetLorebookName(); assertContext();
     if (!worldbook) throw new Error('当前聊天的总结世界书尚未就绪，请等角色加载完成后重试，并检查世界书设置。');
     if (worldbook) await cleanSummaryBookMetadata(worldbook, assertContext);
-    const ledgerContent = worldbook ? findActiveSummary(await loadWorldInfo(worldbook))?.content || '' : '';
+    const ledgerEntry = worldbook ? findActiveSummary(await loadWorldInfo(worldbook)) : null;
+    const ledgerContent = ledgerEntry?.content || '';
     assertContext();
     const match = ledgerContent.match(PROGRESS_SEAL_REGEX);
     if (ledgerContent && !match) throw new Error('总结缺少进度标记，请先检查世界书。');
-    if (match && startFloor <= Number(match[1])) throw new Error('这个范围已包含已保存的小总结，请从尚未总结的楼层开始。');
-    if (startFloor !== Number(match?.[1] || 0) + 1) throw new Error(`总结范围不连续，请从第 ${Number(match?.[1] || 0) + 1} 楼开始，避免遗漏中间楼层。`);
+    const localProgress = fileSummaryProgress(ledgerEntry, getMemoryStoryContext().story, origin.chatFile);
+    if (startFloor <= localProgress) throw new Error('这个范围已包含已保存的小总结，请从尚未总结的楼层开始。');
+    if (startFloor !== localProgress + 1) throw new Error(`总结范围不连续，请从第 ${localProgress + 1} 楼开始，避免遗漏中间楼层。`);
     const source = { ...origin, storyId: getMemoryStoryContext().story?.id, ledgerContent, worldbook,
+      ledgerEntry: structuredClone(ledgerEntry),
       fingerprint: storyChatFingerprint(origin.chat, startFloor, endFloor) };
     const success = await new Promise((resolve) => { (async () => {
         const toastTitle = isAuto ? "小总结 (自动)" : "小总结 (手动)";
@@ -505,10 +512,12 @@ async function writeSummary(summary, startFloor, endFloor, toastTitle, assertCon
             if (!targetLorebookName) throw new Error('请先选择总结世界书。');
 
             toastr.info("正在将此份“小总结”送往向量知识库...", "向量知识库");
+            const globalStart = Number(source?.ledgerContent?.match(PROGRESS_SEAL_REGEX)?.[1] || 0) + 1;
+            const globalEnd = globalStart + endFloor - startFloor;
             const metadata = {
                 bookName: targetLorebookName,
-                memoryRange: { startFloor, endFloor },
-                entryName: `小总结 ${startFloor}-${endFloor}楼`
+                memoryRange: { startFloor: globalStart, endFloor: globalEnd },
+                entryName: `小总结 ${globalStart}-${globalEnd}楼`
             };
             await verifySource();
             const result = await ingestTextToHanlinyuan(stripSummarySources(summary), 'lorebook', metadata);
@@ -534,9 +543,10 @@ async function writeSummary(summary, startFloor, endFloor, toastTitle, assertCon
                 if (source && currentFile === chatFile && storyChatFingerprint(getContext().chat, localStartFloor, localEndFloor) !== source.fingerprint) throw new Error('原文已修改，本次结果未写入。');
                 const previous = oldContent?.match(PROGRESS_SEAL_REGEX);
                 if (source && (oldContent || '') !== source.ledgerContent) throw new Error('生成期间世界书已被修改，本次结果未写入，请按最新进度重新总结。');
-                if(previous && Number(previous[1]) >= startFloor)throw new Error('这个范围已包含已保存的小总结，请从尚未总结的楼层开始。');
-                const newSeal = `\n\n本条勿动【前${endFloor}楼总结已完成】否则后续总结无法进行。`;
-                const newChapter = '\n\n---\n\n【' + startFloor + '楼至' + endFloor + '楼详细总结记录】\n' + stripSummarySources(summary);
+                const globalStart = Number(previous?.[1] || 0) + 1;
+                const globalEnd = globalStart + endFloor - startFloor;
+                const newSeal = `\n\n本条勿动【前${globalEnd}楼总结已完成】否则后续总结无法进行。`;
+                const newChapter = '\n\n---\n\n【' + globalStart + '楼至' + globalEnd + '楼详细总结记录】\n' + stripSummarySources(summary);
                 if (oldContent) {
                     const contentWithoutSeal = stripSummarySources(oldContent).replace(PROGRESS_SEAL_REGEX, "").trim();
                     return expectedContent = contentWithoutSeal + newChapter + newSeal;
@@ -554,6 +564,7 @@ async function writeSummary(summary, startFloor, endFloor, toastTitle, assertCon
             });
 
             const optionsForNewEntry = {
+                memorySummaryFiles: appendSummaryFileRange(source?.ledgerEntry, getMemoryStoryContext().story, chatFile, localStartFloor, localEndFloor),
                 keys: (String(settings.loreKeywords || '').split(",").map(k => k.trim()).filter(Boolean)),
                 isConstant: settings.loreActivationMode !== 'keyed', 
                 insertion_position: settings.loreInsertionPosition,
@@ -573,7 +584,7 @@ async function writeSummary(summary, startFloor, endFloor, toastTitle, assertCon
             );
 
             if (success) {
-                if (source?.storyId) await confirmStoryLedgerWrite(getContext(), targetLorebookName, expectedContent, () => WorldInfo.worldInfoCache?.delete(targetLorebookName));
+                await confirmStoryLedgerWrite(getContext(), targetLorebookName, expectedContent, () => WorldInfo.worldInfoCache?.delete(targetLorebookName), optionsForNewEntry.memorySummaryFiles);
                 assertContext();
                 recordMemorySummaryVisibility(chatFile, localStartFloor, localEndFloor);
                 toastr.success(`第 ${startFloor}～${endFloor} 楼总结已保存到《${targetLorebookName}》。`, `${toastTitle} - 世界书`, { timeOut: 10000 });

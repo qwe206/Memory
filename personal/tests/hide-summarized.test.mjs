@@ -17,7 +17,7 @@ async function harness(length=605) {
   const context=()=>({chat,characterId:0,chatId});
   const fixture={storyHideProgress,getMemoryStoryContext:()=>({story:{files:{A:{length}}},chatFile:chatId}),getContext:context,extension_settings:{test:settings},extensionName:'test',
     chatKey:ctx=>ctx.chatId,isMemoryRecovering:()=>recovering,getRecoveryRevision:()=>revision,
-    getTargetLorebookName:async()=>book,readGoldenLedgerProgress:async()=>{await onRead?.();return progress;},
+    getTargetLorebookName:async()=>book,readGoldenLedgerProgress:async()=>{await onRead?.();return chatId === 'A' ? progress : 0;},
     SlashCommandParser:class {parse(command){return{execute:async()=>{commands.push(command);const [,type,start,end]=command.match(/^\/(hide|unhide) (\d+)-(\d+)$/);for(let i=+start;i<=+end;i++)chat[i].is_system=type==='hide';}};}},
     notify:{info:message=>notices.push(message),success:message=>notices.push(message),error:message=>notices.push(message)}};
   globalThis.__floorFixture=fixture;

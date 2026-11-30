@@ -11,6 +11,7 @@ const story = await import(url((await read('personal/story-memory.js')).replace(
 const recovery = await import(url(await read('personal/recovery.js')));
 const ledger = await import(url(await read('personal/ledger.js')));
 const names = await import(url(await read('personal/names.js')));
+const fileProgress = await import(url((await read('personal/file-summary-progress.js')).replace("'./ledger.js'",JSON.stringify('data:text/javascript;base64,'+Buffer.from(await read('personal/ledger.js')).toString('base64')))) );
 const regeneration = await import(url(await read('personal/regeneration.js')));
 const chatSource = await import(url(await read('personal/story-chat-source.js')));
 
@@ -31,9 +32,9 @@ async function harness() {
     fetch: async (_url, options) => { if (failList) { failList=false; return {ok:false}; } return { ok: true, json: async () => chunks.get(JSON.parse(options.body).collectionId) || [] }; } };
   const keys = Object.keys(ragFixture);
   const rag = new Function(...keys, declarations + ';return {' + funcs.join(',') + '};')(...keys.map(key => ragFixture[key]));
-  const fixture = { ...ledger,...names,...recovery,...rag,...regeneration,...story,...chatSource,
+  const fixture = { ...ledger,...fileProgress,...names,...recovery,...rag,...regeneration,...story,...chatSource,
     default: { worldInfoCache: new Map() },
-    confirmStoryLedgerWrite:async(_context,name,content)=>{assert.equal(names.findActiveSummary(books[name])?.content,content);},
+    confirmStoryLedgerWrite:async(_context,name,content,_invalidate,files)=>{const entry=names.findActiveSummary(books[name]);assert.equal(entry?.content,content);if(files)assert.deepEqual(entry.memorySummaryFiles,files);},
     readStoryChat: async (_context, file) => { if (failRead && file !== chatId) throw new Error('historical chat unavailable'); return chats[file]; },
     extensionName: 'test', extension_settings: { test: rootSettings }, getContext: ctx,
     characters: [{ data: { extensions: { world: 'book' } } }], world_names: ['book'],
@@ -49,12 +50,13 @@ async function harness() {
     ingestTextToHanlinyuan: async () => failIngest ? { success: false, error: 'vector save failed' } : { success: true, count: 1 },
     getPresetPrompts: async () => [], getMixedOrder: () => [{type:'conditional',id:'coreContent'}], generateRandomSeed: () => 'seed', timelineReference: () => '',
     callNgmsAI: async messages => { requests.push(messages); if (onGenerate) await onGenerate(messages); if (failGeneration) throw new Error('generation unavailable'); return `generated-${++generation}`; }, executeAutoHide: async () => {}, applyExclusionRules: text => text,
-    compatibleWriteToLorebook: async (name, comment, update) => {
+    compatibleWriteToLorebook: async (name, comment, update, options = {}) => {
       if (failSave) { failSave = false; return false; }
       books[name] ||= { entries: {} }; if (!fixture.world_names.includes(name)) fixture.world_names.push(name);
       const entry = names.findActiveSummary(books[name]);
       if (entry) entry.content = update(entry.content);
       else { const uid = Object.keys(books[name].entries).length; books[name].entries[uid] = { uid, comment, content: update(null) }; }
+      if (options.memorySummaryFiles) names.findActiveSummary(books[name]).memorySummaryFiles = structuredClone(options.memorySummaryFiles);
       return true;
     },
   };
@@ -89,7 +91,8 @@ test('A archive, B fresh, C automatically inherits B, archive C and restore exac
   h.chats.C.push(...Array.from({length:35},()=>({mes:'continued raw message',is_user:false})));
   await h.hist.checkAndTriggerAutoSummary();
   assert(h.requests[0].some(message => /【第 1 楼】/.test(message.content)));
-  assert(h.requests[1].some(message => /【第 31 楼】/.test(message.content)));
+  assert(h.requests[1].some(message => /【第 1 楼】/.test(message.content)));
+  assert(h.requests[2].some(message => /【第 31 楼】/.test(message.content)));
   assert.match(names.findActiveSummary(h.books[bBook]).content,/【31楼至60楼详细总结记录】/);
   assert.doesNotMatch(names.findActiveSummary(h.books[bBook]).content,/来源聊天文件|MemoryFiles/);
   h.add('C-memory',[21]); assert.equal(await h.hist.archiveCurrentLedger(),true);
@@ -457,7 +460,8 @@ test('chat switch stops catch-up without saving the old draft to another chat', 
   const h=await rollbackHarness(695); h.books.book.entries[0].content=savedLedger(570);
   h.onGenerate(()=>h.change('B'));
   await assert.rejects(h.hist.checkAndTriggerAutoSummary(),/聊天或归档状态/);
-  assert.equal(h.requests.length,1); assert.equal(await h.hist.readGoldenLedgerProgress('book'),570);
+  assert.equal(h.requests.length,1); assert.equal(await h.hist.readGoldenLedgerProgress('book'),0);
+  h.change('A'); assert.equal(await h.hist.readGoldenLedgerProgress('book'),570);
 });
 test('vector-only saves do not loop over an unchanged worldbook cursor', async () => {
   const h=await rollbackHarness(695); h.books.book.entries[0].content=savedLedger(570);
@@ -524,4 +528,60 @@ test('live character binding takes precedence over an older imported character l
  const fixture={extension_settings:{test:{lorebookTarget:'character_main'}},extensionName:'test',getContext:()=>context,characters:[{data:{extensions:{world:'stale-book'}}}],chatKey:()=> 'chat',resolveMainSummaryWorldbook:async name=>name};
  const keys=Object.keys(fixture),resolve=new Function(...keys,src.slice(node.start,node.end)+';return getTargetLorebookName;')(...keys.map(k=>fixture[k]));
  assert.equal(await resolve(),'live-book');
+});
+
+async function old55New39() {
+ const h=await harness(); await h.hist.getTargetLorebookName();
+ h.books.book.entries[0].content=savedLedger(55);
+ h.chats.A=Array.from({length:60},(_,n)=>({mes:`old-${n+1}`,is_user:false}));
+ h.chats.B=Array.from({length:39},(_,n)=>({mes:`new-${n+1}`,is_user:false}));
+ h.change('B'); return h;
+}
+test('old chat 55, new chat 39: trigger 30 with five retained and hide only the new saved 30', async()=>{
+ const h=await old55New39();assert.equal(await h.hist.readGoldenLedgerProgress('book'),0);
+ await h.hist.checkAndTriggerAutoSummary();
+ assert.equal(h.requests.length,1);assert.equal(await h.hist.readGoldenLedgerProgress('book'),30);
+ const request=h.requests[0].map(m=>m.content).join('\n');
+ assert(request.includes('new-1'));assert(request.includes('new-30'));assert(!request.includes('new-31'));
+ assert.match(h.books.book.entries[0].content,/保留的剧情事实/);
+ assert.match(h.books.book.entries[0].content,/【56楼至85楼详细总结记录】/);
+ const commands=[],fixture={...recovery,getContext:h.fixture.getContext,extensionName:'test',extension_settings:{test:{autoHideSummarizedEnabled:true}},readGoldenLedgerProgress:h.hist.readGoldenLedgerProgress,getTargetLorebookName:h.hist.getTargetLorebookName,SlashCommandParser:class{parse(command){return{execute:async()=>commands.push(command)};}},notify:{info(){},error(){},success(){}}};
+ let src=await read('core/autoHideManager.js');const ast=parse(src,{ecmaVersion:'latest',sourceType:'module'});globalThis.__newFileHide=fixture;
+ for(const n of [...ast.body].reverse())if(n.type==='ImportDeclaration')src=src.slice(0,n.start)+n.specifiers.map(s=>`const ${s.local.name}=globalThis.__newFileHide[${JSON.stringify(s.imported?.name||'default')}];`).join('\n')+src.slice(n.end);
+ const hide=await import(url(src));await hide.executeAutoHide();assert.deepEqual(commands,['/hide 0-29']);
+ // Reloaded persisted entry, without the old local visibility cache.
+ delete h.current().files.B.verifiedHideThrough;
+ h.books.book=JSON.parse(JSON.stringify(h.books.book));
+ assert.equal(await h.hist.readGoldenLedgerProgress('book'),30);
+ h.change('A');assert.equal(await h.hist.readGoldenLedgerProgress('book'),55);
+ h.change('B');await h.hist.checkAndTriggerAutoSummary();assert.equal(h.requests.length,1);
+});
+test('failed first batch on a new file preserves old 55 and retries new 1-30',async()=>{
+ const h=await old55New39();const before=structuredClone(h.books.book);h.failSave();
+ await h.hist.checkAndTriggerAutoSummary();assert.deepEqual(h.books.book,before);
+ assert.equal(await h.hist.readGoldenLedgerProgress('book'),0);
+ await h.hist.checkAndTriggerAutoSummary();assert.equal(await h.hist.readGoldenLedgerProgress('book'),30);
+ assert.equal(h.requests.length,2);
+});
+test('alternating files and rolling back the cumulative seal keeps each local cursor',async()=>{
+ const h=await old55New39();await h.hist.checkAndTriggerAutoSummary();
+ h.change('A');h.chats.A.push(...Array.from({length:30},(_,n)=>({mes:`old-more-${n}`,is_user:false})));
+ await h.hist.checkAndTriggerAutoSummary();assert.equal(await h.hist.readGoldenLedgerProgress('book'),85);
+ h.change('B');assert.equal(await h.hist.readGoldenLedgerProgress('book'),30);
+ h.chats.B.push(...Array.from({length:30},(_,n)=>({mes:`new-more-${n}`,is_user:false})));
+ await h.hist.checkAndTriggerAutoSummary();assert.equal(await h.hist.readGoldenLedgerProgress('book'),60);
+ const entry=h.books.book.entries[0];entry.content=entry.content.replace('前145楼总结已完成','前115楼总结已完成');
+ assert.equal(await h.hist.readGoldenLedgerProgress('book'),30);
+ h.change('A');assert.equal(await h.hist.readGoldenLedgerProgress('book'),85);
+});
+
+test('native worldbook writer saves source file cursors in the same save as summary content',async()=>{
+ const src=await read('core/tavernhelper-compatibility.js'),ast=parse(src,{ecmaVersion:'latest',sourceType:'module'});
+ const node=ast.body.map(n=>n.declaration||n).find(n=>n.type==='FunctionDeclaration'&&n.id.name==='compatibleWriteToLorebook');
+ let persisted={entries:{0:{uid:0,comment:'summary',content:'old',disable:false}}},saves=0;
+ const fixture={withLoreLock:async(_,fn)=>fn(),isTavernHelperAvailable:()=>true,amilyHelper:{getLorebookEntries:()=>{throw new Error('must use native metadata-preserving path');}},loadWorldInfo:async()=>persisted,saveWorldInfo:async(_,book)=>{saves++;persisted=structuredClone(book);return true;},reloadEditor(){},document:{dispatchEvent(){}},CustomEvent:class{},console,toastr:{error(){},warning(){}}};
+ const keys=Object.keys(fixture),write=new Function(...keys,src.slice(node.start,node.end)+';return compatibleWriteToLorebook;')(...keys.map(k=>fixture[k]));
+ const files={version:1,ranges:[{file:'B',localStart:1,globalStart:56,count:30}]};
+ assert.equal(await write('book','summary',()=> 'new',{memorySummaryFiles:files}),true);
+ assert.equal(saves,1);assert.equal(persisted.entries[0].content,'new');assert.deepEqual(persisted.entries[0].memorySummaryFiles,files);
 });

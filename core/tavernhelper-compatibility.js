@@ -53,7 +53,7 @@ export async function compatibleWriteToLorebook(targetLorebookName, entryComment
     console.log('[兼容写入模块] 接收到的写入选项:', options);
     return withLoreLock(`compatibleWriteToLorebook(${targetLorebookName}:${entryComment})`, async () => {
 
-    if (isTavernHelperAvailable()) {
+    if (isTavernHelperAvailable() && !options.memorySummaryFiles) {
         try {
             console.log('[兼容写入模块] 检测到 AmilyHelper，优先使用新逻辑...');
             const entries = await amilyHelper.getLorebookEntries(targetLorebookName);
@@ -110,6 +110,7 @@ export async function compatibleWriteToLorebook(targetLorebookName, entryComment
 
         if (existingEntry) {
             existingEntry.content = contentUpdateCallback(existingEntry.content);
+            if (options.memorySummaryFiles) existingEntry.memorySummaryFiles = structuredClone(options.memorySummaryFiles);
         } else {
             const newEntry = createWorldInfoEntry(targetLorebookName, bookData);
             const { keys = [], isConstant = false, insertion_position, depth: insertion_depth } = options;
@@ -123,6 +124,7 @@ export async function compatibleWriteToLorebook(targetLorebookName, entryComment
                 position: positionMap[insertion_position] ?? 4,
                 depth: parseInt(insertion_depth) || 998,
                 disable: false,
+                ...(options.memorySummaryFiles ? { memorySummaryFiles: structuredClone(options.memorySummaryFiles) } : {}),
             });
         }
 

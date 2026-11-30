@@ -65,7 +65,7 @@ export function restoreStory(state, owner, chatId, snapshot, currentLength = 0) 
   const copy = structuredClone(snapshot); copy.archived = false; ensureStoryFiles(copy);
   copy.id = `${snapshot.id}-restore-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
   if (!Object.hasOwn(copy.files, chatId)) {
-    copy.files[chatId] = { length: currentLength };
+    copy.files[chatId] = { length: currentLength, restoredThrough: currentLength };
   }
   state.stories ||= {}; state.storyChats ||= {}; state.activeStories ||= {};
   state.stories[copy.id] = copy; state.storyChats[bindingKey(owner, chatId)] = copy.id; state.activeStories[owner] = copy.id;
