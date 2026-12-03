@@ -9,16 +9,10 @@ export function summaryFileRanges(entry, story, chatFile) {
   return { version: 1, ranges: total ? [{ file: first, localStart: 1, globalStart: 1, count: total }] : [] };
 }
 
-export function fileSummaryProgress(entry, story, chatFile) {
-  const total = Number(entry?.content?.match(PROGRESS_SEAL_REGEX)?.[1] || 0);
-  const ranges = summaryFileRanges(entry, story, chatFile).ranges;
-  let through = story?.files?.[chatFile]?.restoredThrough || 0;
-  for (const range of ranges) {
-    if (range.file !== chatFile) continue;
-    const count = Math.max(0, Math.min(range.count, total - range.globalStart + 1));
-    if (range.localStart === through + 1) through += count;
-  }
-  return through;
+export function fileSummaryProgress(entry) {
+  // The active worldbook seal is authoritative, including after a restore or
+  // manual rollback. Legacy file ranges describe provenance, not progress.
+  return Number(entry?.content?.match(PROGRESS_SEAL_REGEX)?.[1] || 0);
 }
 
 export function appendSummaryFileRange(entry, story, chatFile, start, end) {

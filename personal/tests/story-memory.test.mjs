@@ -91,8 +91,8 @@ test('A archive, B fresh, C automatically inherits B, archive C and restore exac
   h.chats.C.push(...Array.from({length:35},()=>({mes:'continued raw message',is_user:false})));
   await h.hist.checkAndTriggerAutoSummary();
   assert(h.requests[0].some(message => /【第 1 楼】/.test(message.content)));
-  assert(h.requests[1].some(message => /【第 1 楼】/.test(message.content)));
-  assert(h.requests[2].some(message => /【第 31 楼】/.test(message.content)));
+  assert.equal(h.requests.length,2);
+  assert(h.requests[1].some(message => /【第 31 楼】/.test(message.content)));
   assert.match(names.findActiveSummary(h.books[bBook]).content,/【31楼至60楼详细总结记录】/);
   assert.doesNotMatch(names.findActiveSummary(h.books[bBook]).content,/来源聊天文件|MemoryFiles/);
   h.add('C-memory',[21]); assert.equal(await h.hist.archiveCurrentLedger(),true);
@@ -460,7 +460,7 @@ test('chat switch stops catch-up without saving the old draft to another chat', 
   const h=await rollbackHarness(695); h.books.book.entries[0].content=savedLedger(570);
   h.onGenerate(()=>h.change('B'));
   await assert.rejects(h.hist.checkAndTriggerAutoSummary(),/聊天或归档状态/);
-  assert.equal(h.requests.length,1); assert.equal(await h.hist.readGoldenLedgerProgress('book'),0);
+  assert.equal(h.requests.length,1); assert.equal(await h.hist.readGoldenLedgerProgress('book'),570);
   h.change('A'); assert.equal(await h.hist.readGoldenLedgerProgress('book'),570);
 });
 test('vector-only saves do not loop over an unchanged worldbook cursor', async () => {
@@ -537,42 +537,60 @@ async function old55New39() {
  h.chats.B=Array.from({length:39},(_,n)=>({mes:`new-${n+1}`,is_user:false}));
  h.change('B'); return h;
 }
-test('old chat 55, new chat 39: trigger 30 with five retained and hide only the new saved 30', async()=>{
- const h=await old55New39();assert.equal(await h.hist.readGoldenLedgerProgress('book'),0);
+test('switching to a shorter chat preserves the worldbook progress without regenerating history', async()=>{
+ const h=await old55New39();const before=structuredClone(h.books.book);
+ assert.equal(await h.hist.readGoldenLedgerProgress('book'),55);
  await h.hist.checkAndTriggerAutoSummary();
- assert.equal(h.requests.length,1);assert.equal(await h.hist.readGoldenLedgerProgress('book'),30);
- const request=h.requests[0].map(m=>m.content).join('\n');
- assert(request.includes('new-1'));assert(request.includes('new-30'));assert(!request.includes('new-31'));
- assert.match(h.books.book.entries[0].content,/保留的剧情事实/);
- assert.match(h.books.book.entries[0].content,/【56楼至85楼详细总结记录】/);
- const commands=[],fixture={...recovery,getContext:h.fixture.getContext,extensionName:'test',extension_settings:{test:{autoHideSummarizedEnabled:true}},readGoldenLedgerProgress:h.hist.readGoldenLedgerProgress,getTargetLorebookName:h.hist.getTargetLorebookName,SlashCommandParser:class{parse(command){return{execute:async()=>commands.push(command)};}},notify:{info(){},error(){},success(){}}};
- let src=await read('core/autoHideManager.js');const ast=parse(src,{ecmaVersion:'latest',sourceType:'module'});globalThis.__newFileHide=fixture;
- for(const n of [...ast.body].reverse())if(n.type==='ImportDeclaration')src=src.slice(0,n.start)+n.specifiers.map(s=>`const ${s.local.name}=globalThis.__newFileHide[${JSON.stringify(s.imported?.name||'default')}];`).join('\n')+src.slice(n.end);
- const hide=await import(url(src));await hide.executeAutoHide();assert.deepEqual(commands,['/hide 0-29']);
- // Reloaded persisted entry, without the old local visibility cache.
- delete h.current().files.B.verifiedHideThrough;
+ assert.equal(h.requests.length,0);assert.deepEqual(h.books.book,before);
  h.books.book=JSON.parse(JSON.stringify(h.books.book));
- assert.equal(await h.hist.readGoldenLedgerProgress('book'),30);
  h.change('A');assert.equal(await h.hist.readGoldenLedgerProgress('book'),55);
- h.change('B');await h.hist.checkAndTriggerAutoSummary();assert.equal(h.requests.length,1);
+ h.change('B');assert.equal(await h.hist.readGoldenLedgerProgress('book'),55);
 });
-test('failed first batch on a new file preserves old 55 and retries new 1-30',async()=>{
- const h=await old55New39();const before=structuredClone(h.books.book);h.failSave();
+
+test('failed continuation preserves the worldbook seal and retries 56-85',async()=>{
+ const h=await old55New39();
+ h.chats.B=Array.from({length:90},(_,n)=>({mes:`continued-${n+1}`,is_user:false}));
+ const before=structuredClone(h.books.book);h.failSave();
  await h.hist.checkAndTriggerAutoSummary();assert.deepEqual(h.books.book,before);
- assert.equal(await h.hist.readGoldenLedgerProgress('book'),0);
- await h.hist.checkAndTriggerAutoSummary();assert.equal(await h.hist.readGoldenLedgerProgress('book'),30);
- assert.equal(h.requests.length,2);
-});
-test('alternating files and rolling back the cumulative seal keeps each local cursor',async()=>{
- const h=await old55New39();await h.hist.checkAndTriggerAutoSummary();
- h.change('A');h.chats.A.push(...Array.from({length:30},(_,n)=>({mes:`old-more-${n}`,is_user:false})));
+ assert.equal(await h.hist.readGoldenLedgerProgress('book'),55);
  await h.hist.checkAndTriggerAutoSummary();assert.equal(await h.hist.readGoldenLedgerProgress('book'),85);
- h.change('B');assert.equal(await h.hist.readGoldenLedgerProgress('book'),30);
- h.chats.B.push(...Array.from({length:30},(_,n)=>({mes:`new-more-${n}`,is_user:false})));
- await h.hist.checkAndTriggerAutoSummary();assert.equal(await h.hist.readGoldenLedgerProgress('book'),60);
- const entry=h.books.book.entries[0];entry.content=entry.content.replace('前145楼总结已完成','前115楼总结已完成');
+ assert.equal(h.requests.length,2);
+ for(const messages of h.requests){
+  const text=messages.map(m=>m.content).join('\n');
+  assert.match(text,/【第 56 楼】/);assert.doesNotMatch(text,/【第 1 楼】/);
+ }
+});
+
+test('legacy file ranges and restored cursors cannot override a manually rolled back seal',async()=>{
+ const h=await old55New39();const entry=h.books.book.entries[0];
+ entry.memorySummaryFiles={version:1,ranges:[{file:'unmatched',localStart:1,globalStart:1,count:900}]};
+ h.current().files.B.restoredThrough=900;
+ assert.equal(await h.hist.readGoldenLedgerProgress('book'),55);
+ entry.content=savedLedger(30);
  assert.equal(await h.hist.readGoldenLedgerProgress('book'),30);
- h.change('A');assert.equal(await h.hist.readGoldenLedgerProgress('book'),85);
+ h.change('A');assert.equal(await h.hist.readGoldenLedgerProgress('book'),30);
+ h.change('B');await h.hist.checkAndTriggerAutoSummary();assert.equal(h.requests.length,0);
+});
+
+test('archive restore with mismatched file metadata continues from 121 once, including manual guards',async()=>{
+ const h=await harness();await h.hist.getTargetLorebookName();
+ h.chats.A=Array.from({length:155},(_,n)=>({mes:`restored-${n+1}`,is_user:false}));
+ const entry=h.books.book.entries[0];entry.content=savedLedger(120);
+ entry.memorySummaryFiles={version:1,ranges:[{file:'old-chat-name',localStart:1,globalStart:1,count:120}]};
+ assert.equal(await h.hist.archiveCurrentLedger(),true);
+ const archive=(await h.hist.getArchivedLedgers())[0];
+ assert.equal(await h.hist.restoreArchivedLedger(archive.key),true);
+ assert.equal(await h.hist.readGoldenLedgerProgress('book'),120);
+ assert.equal(await h.hist.executeManualSummary(1,30,true),false);
+ assert.equal(h.requests.length,0);
+ await h.hist.checkAndTriggerAutoSummary();
+ assert.equal(h.requests.length,1);
+ const text=h.requests[0].map(m=>m.content).join('\n');
+ assert.match(text,/【第 121 楼】/);assert.match(text,/【第 150 楼】/);
+ assert.doesNotMatch(text,/【第 1 楼】|【第 120 楼】/);
+ assert.equal(await h.hist.readGoldenLedgerProgress('book'),150);
+ assert.match(names.findActiveSummary(h.books.book).content,/【121楼至150楼详细总结记录】/);
+ await h.hist.checkAndTriggerAutoSummary();assert.equal(h.requests.length,1);
 });
 
 test('native worldbook writer saves source file cursors in the same save as summary content',async()=>{
