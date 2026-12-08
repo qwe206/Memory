@@ -59,6 +59,7 @@ export function updateChatBindings(state, owner, chatIds, references, remove = f
 }
 
 export function restrictBasesToChat(bases, state, owner, chatId) {
+  if (state?.stories?.[state?.storyChats?.[bindingKey(owner, chatId)]]?.archived) return [];
   const refs = new Map(chatBindings(state, owner, chatId).map(ref => [ref.collectionId, ref]));
   return bases.flatMap(base => {
     const ref = refs.get(base.collectionId);
@@ -69,10 +70,11 @@ export function restrictBasesToChat(bases, state, owner, chatId) {
 
 export function knowledgeBindingState(state, owner, chatId, collectionId, libraryEnabled) {
   const reference = chatBindings(state, owner, chatId).find(ref => ref.collectionId === collectionId);
+  const archived = Boolean(state?.stories?.[state?.storyChats?.[bindingKey(owner, chatId)]]?.archived);
   const boundElsewhere = Object.entries(state?.chats || {}).some(([key, refs]) =>
     key !== bindingKey(owner, chatId) && refs.some(ref => ref.collectionId === collectionId));
-  return { reference, active: Boolean(reference && reference.enabled !== false && libraryEnabled),
-    label: reference ? (!libraryEnabled ? '知识库已停用' : reference.enabled === false ? '此聊天已停用' : '此聊天已启用')
+  return { reference, active: Boolean(!archived && reference && reference.enabled !== false && libraryEnabled),
+    label: reference ? (archived ? '剧情已归档' : !libraryEnabled ? '知识库已停用' : reference.enabled === false ? '此聊天已停用' : '此聊天已启用')
       : boundElsewhere ? '已绑定其他聊天' : '尚未绑定聊天' };
 }
 

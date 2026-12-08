@@ -15,15 +15,16 @@ async function harness(length=605) {
   const settings={autoHideEnabled:false,autoHideSummarizedEnabled:false};
   let chatId='A',revision=0,recovering=false,book='book',progress=570,onRead;
   const context=()=>({chat,characterId:0,chatId});
-  const fixture={storyHideProgress,getMemoryStoryContext:()=>({story:{files:{A:{length}}},chatFile:chatId}),getContext:context,extension_settings:{test:settings},extensionName:'test',
+  const story={archived:false,files:{A:{length},B:{length}}};
+  const fixture={storyHideProgress,getMemoryStoryContext:()=>({story,chatFile:chatId}),getContext:context,extension_settings:{test:settings},extensionName:'test',
     chatKey:ctx=>ctx.chatId,isMemoryRecovering:()=>recovering,getRecoveryRevision:()=>revision,
-    getTargetLorebookName:async()=>book,readGoldenLedgerProgress:async()=>{await onRead?.();return chatId === 'A' ? progress : 0;},
+    getTargetLorebookName:async()=>book,readGoldenLedgerProgress:async()=>{await onRead?.();return progress;},
     SlashCommandParser:class {parse(command){return{execute:async()=>{commands.push(command);const [,type,start,end]=command.match(/^\/(hide|unhide) (\d+)-(\d+)$/);for(let i=+start;i<=+end;i++)chat[i].is_system=type==='hide';}};}},
     notify:{info:message=>notices.push(message),success:message=>notices.push(message),error:message=>notices.push(message)}};
   globalThis.__floorFixture=fixture;
   const declarations=tree.body.filter(node=>node.type==='ImportDeclaration').flatMap(node=>node.specifiers.map(spec=>`const ${spec.local.name}=globalThis.__floorFixture[${JSON.stringify(spec.imported?.name||'default')}];`)).join('\n');
   const module=await import('data:text/javascript;base64,'+Buffer.from(declarations+'\n'+code+'\n//# sourceURL=manual-floor-test-'+Math.random()+'.js').toString('base64'));
-  return{module,chat,commands,settings,notices,progress:value=>{progress=value;},book:value=>{book=value;},onRead:fn=>{onRead=fn;},switchChat:()=>{chatId='B';},recover:()=>{revision++;},busy:()=>{recovering=true;}};
+  return{module,chat,commands,settings,notices,story,progress:value=>{progress=value;},book:value=>{book=value;},onRead:fn=>{onRead=fn;},switchChat:()=>{chatId='B';},recover:()=>{revision++;},busy:()=>{recovering=true;}};
 }
 
 test('one click hides the complete summarized prefix without DOM requirements or changing settings and tail',async()=>{
@@ -65,4 +66,34 @@ test('another file needs a contiguous verified prefix and respects a rolled-back
  story.files.B.verifiedHideThrough=30;
  assert.equal(storyHideProgress(story,'B',570),30);
  assert.equal(storyHideProgress(story,'B',20),20);
+});
+
+test('one-message new chat keeps floor zero despite inherited progress 120',async()=>{
+ const h=await harness(1);h.settings.autoHideSummarizedEnabled=true;h.progress(120);h.switchChat();
+ await h.module.executeAutoHide();await h.module.executeManualCommand('hide_summarized');
+ assert.deepEqual(h.commands,[]);assert.equal(h.chat[0].is_system,false);
+});
+test('archived chat ignores another active summary and automatic threshold hiding',async()=>{
+ const h=await harness(31);h.story.archived=true;h.progress(120);
+ h.settings.autoHideSummarizedEnabled=true;h.settings.autoHideEnabled=true;h.settings.autoHideThreshold=30;
+ await h.module.executeAutoHide();await h.module.executeManualCommand('hide_summarized');
+ assert.deepEqual(h.commands,[]);assert(h.chat.every(m=>!m.is_system));
+ await h.module.executeManualCommand('manual_hide',{from:'0',to:'0'});
+ assert.deepEqual(h.commands,['/hide 0-0']);
+ await h.module.executeManualCommand('unhide_all');assert(h.chat.every(m=>!m.is_system));
+});
+test('verified current-file prefix hides only its confirmed range and honors rollback',async()=>{
+ const h=await harness(40);h.switchChat();h.story.files.B.verifiedHideThrough=30;
+ h.settings.autoHideSummarizedEnabled=true;h.progress(120);
+ await h.module.executeAutoHide();assert.deepEqual(h.commands,['/hide 0-29']);
+ assert(h.chat.slice(30).every(m=>!m.is_system));
+ h.progress(20);await h.module.executeManualCommand('hide_summarized');assert.equal(h.commands.at(-1),'/hide 0-19');
+});
+test('active chat threshold mode still retains the configured last thirty messages',async()=>{
+ const h=await harness(31);h.settings.autoHideEnabled=true;h.settings.autoHideThreshold=30;
+ await h.module.executeAutoHide();assert.deepEqual(h.commands,['/hide 0-0']);
+});
+test('archiving during a progress read cancels automatic hiding',async()=>{
+ const h=await harness(1);h.settings.autoHideSummarizedEnabled=true;
+ h.onRead(()=>{h.story.archived=true;});await h.module.executeAutoHide();assert.deepEqual(h.commands,[]);
 });

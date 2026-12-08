@@ -37,7 +37,7 @@ export function ensureStoryFiles(story) {
 export function storyForChat(state, owner, chatId) { return state.stories?.[state.storyChats?.[bindingKey(owner, chatId)]] || null; }
 // Worldbook progress can belong to another file in the same story.
 export function storyHideProgress(story, chatId, progress) {
-  if (!story) return 0;
+  if (!story || story.archived || !Number.isInteger(progress) || progress < 0) return 0;
   const files = Object.keys(story.files || {});
   if (files[0] === chatId) return progress;
   const verified = story.files?.[chatId]?.verifiedHideThrough;

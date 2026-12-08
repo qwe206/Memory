@@ -603,3 +603,25 @@ test('native worldbook writer saves source file cursors in the same save as summ
  assert.equal(await write('book','summary',()=> 'new',{memorySummaryFiles:files}),true);
  assert.equal(saves,1);assert.equal(persisted.entries[0].content,'new');assert.deepEqual(persisted.entries[0].memorySummaryFiles,files);
 });
+
+test('archive disables summary and vector retrieval together and restore re-enables the same saved data',async()=>{
+ const h=await harness();const book=await h.hist.getTargetLorebookName();h.add('A-memory',[1,2]);
+ const original=structuredClone(h.books[book].entries[0]);
+ const bases=[{collectionId:'role_A-memory',enabled:true}];
+ const available=()=>binding.restrictBasesToChat(bases,h.state,h.owner,'A');
+ const status=()=>binding.knowledgeBindingState(h.state,h.owner,'A','role_A-memory',true);
+ assert.equal(available().length,1);assert.equal(status().active,true);
+ assert.equal(await h.hist.archiveCurrentLedger(),true);
+ assert.equal(h.books[book].entries[0].disable,true);
+ assert.equal(h.books[book].entries[0].uid,original.uid);
+ assert.equal(h.books[book].entries[0].content,original.content);
+ assert.deepEqual(available(),[]);assert.equal(status().active,false);assert.equal(status().label,'剧情已归档');
+ assert.deepEqual(h.chunks.get('role_A-memory'),[1,2]);
+ h.change('B');h.change('A');assert.deepEqual(available(),[]);
+ assert.equal(await h.hist.restoreArchivedLedger('0'),true);
+ assert.equal(h.books[book].entries[0].disable,false);
+ assert.equal(h.books[book].entries[0].uid,original.uid);
+ assert.equal(h.books[book].entries[0].content,original.content);
+ assert.equal(available().length,1);assert.deepEqual(available()[0].boundHashes,['1','2']);
+ assert.equal(status().active,true);assert.deepEqual(h.chunks.get('role_A-memory'),[1,2]);
+});
