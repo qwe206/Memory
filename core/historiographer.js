@@ -1082,7 +1082,7 @@ function archiveSnapshot(worldbook) {
 async function saveArchiveBook(worldbook, book) {
  if (await saveWorldInfo(worldbook, book, true) === false) throw new Error('世界书保存失败。');
 }
-export async function archiveCurrentLedger() {
+export async function archiveCurrentLedger(archiveName = "") {
  if (isMemoryRecovering()) return false;
  beginMemoryRecovery();
  const assertContext = captureMemoryContext();
@@ -1098,7 +1098,7 @@ export async function archiveCurrentLedger() {
    const progress = String(entry.content).match(PROGRESS_SEAL_REGEX);
    const storySnapshot = await captureMemoryStoryState(); assertContext();
    if (storySnapshot) storySnapshot.archiveChat = getContext().chatId ?? getContext().getCurrentChatId?.();
-   entry.amily3Archive = { ...archiveSnapshot(worldbook), version: 2, story: storySnapshot };
+   entry.amily3Archive = { ...archiveSnapshot(worldbook), version: 2, story: storySnapshot, name: String(archiveName).trim().slice(0, 120) };
    entry.comment = RUNNING_LOG_COMMENT + '_归档_' + new Date().toISOString();
    entry.disable = true;
    try { await saveArchiveBook(worldbook, book); assertContext(); archiveMemoryStory(storySnapshot); }
@@ -1124,12 +1124,48 @@ export async function getArchivedLedgers() {
   for (const name of books) {
     const book = await loadWorldInfo(name);
     for (const [key,entry] of Object.entries(book?.entries || {})) if (isArchivedSummary(entry)) {
-      result.push({key: name === worldbook ? key : JSON.stringify([name,key]), comment: `${entry.comment}${entry.amily3Archive?.story?.archiveChat ? ' · ' + entry.amily3Archive.story.archiveChat : ''}`});
+      result.push({worldbook: name, entryKey: key, name: entry.amily3Archive?.name || "", chatFile: entry.amily3Archive?.story?.archiveChat, key: name === worldbook ? key : JSON.stringify([name,key]), comment: `${entry.amily3Archive?.name || entry.comment}${entry.amily3Archive?.story?.archiveChat ? ' · ' + entry.amily3Archive.story.archiveChat : ''}`});
     }
   }
   return result.sort((a,b) => b.comment.localeCompare(a.comment));
  } catch (error) { toastr.error(error.message); return []; }
 }
+export async function renameArchivedLedger(worldbook, key, name) {
+ const title = String(name ?? '').trim();
+ if (!title || title.length > 120) throw new Error('存档名称须为 1–120 个字符。');
+ if (isMemoryRecovering()) throw new Error('正在归档或恢复，请稍后改名。');
+ const assertContext = captureMemoryContext();
+ return withLoreLock('memory-restore:' + worldbook, async () => {
+  const book = structuredClone(await loadWorldInfo(worldbook)); assertContext();
+  const entry = book?.entries?.[key];
+  if (!isArchivedSummary(entry) || !entry.disable) throw new Error('归档已变化，请刷新列表。');
+  entry.amily3Archive ||= {};
+  entry.amily3Archive.name = title;
+  await saveArchiveBook(worldbook, book); reloadEditor(worldbook);
+ });
+}
+
+export async function restoreArchiveInOriginalChat(archive) {
+ const current = getContext();
+ const currentFile = current.chatId ?? current.getCurrentChatId?.();
+ if (!archive.chatFile || archive.chatFile === currentFile) {
+  return restoreArchivedLedger(JSON.stringify([archive.worldbook, archive.entryKey]));
+ }
+ if (current.groupId != null || typeof current.openCharacterChat !== 'function') {
+  throw new Error('当前酒馆不支持自动切换此聊天，请先手动打开归档对应的聊天文件。');
+ }
+ const characterId = current.characterId;
+ beginMemoryRecovery();
+ try {
+  await current.openCharacterChat(archive.chatFile);
+  const next = getContext();
+  if (next.characterId !== characterId || (next.chatId ?? next.getCurrentChatId?.()) !== archive.chatFile) {
+   throw new Error('未能切换到归档对应的聊天，已停止恢复。');
+  }
+ } finally { endMemoryRecovery(); }
+ return restoreArchivedLedger(JSON.stringify([archive.worldbook, archive.entryKey]));
+}
+
 export async function restoreArchivedLedger(targetLoreKey) {
  let started = false;
  try {

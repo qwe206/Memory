@@ -15,7 +15,7 @@ import {
   getAvailableWorldbooks, getLoresForWorldbook,
   executeManualSummary, executeRefinementBatches, getTargetLorebookName,
   executeExpedition, stopExpedition,
-  archiveCurrentLedger, getArchivedLedgers, restoreArchivedLedger
+  archiveCurrentLedger, getArchivedLedgers, restoreArchivedLedger, renameArchivedLedger, restoreArchiveInOriginalChat
 } from "../core/historiographer.js";
 
 import { getNgmsApiSettings, testNgmsApiConnection, fetchNgmsModels } from "../core/api/Ngms_api.js";
@@ -279,9 +279,11 @@ export function bindHistoriographyEvents() {
     const refreshArchivesBtn = document.getElementById("amily2_mhb_refresh_archives");
     const restoreArchiveBtn = document.getElementById("amily2_mhb_restore_archive");
 
+    let archiveRows = [];
     const updateArchiveList = async () => {
         archiveSelector.innerHTML = '<option value="">正在翻阅旧档...</option>';
         const archives = await getArchivedLedgers();
+        archiveRows = archives;
         archiveSelector.innerHTML = ""; // 清空
         if (archives && archives.length > 0) {
             archives.forEach((arch) => {
@@ -297,13 +299,28 @@ export function bindHistoriographyEvents() {
 
     archiveCurrentBtn.addEventListener("click", async () => {
         if (confirm("归档并停用当前总结？\n同时记录相关知识库选择和楼层显示状态，聊天和向量数据会保留。")) {
-            const success = await archiveCurrentLedger();
+            const title = prompt('请为这个存档命名（最多120字）：', new Date().toLocaleString());
+            if (title === null) return;
+            if (!title.trim() || title.trim().length > 120) { toastr.warning('请输入1–120字的存档名称。'); return; }
+            const success = await archiveCurrentLedger(title);
             if (success) {
                 updateArchiveList(); // 归档成功后刷新列表
             }
         }
     });
 
+    const renameArchiveBtn = document.createElement('button');
+    renameArchiveBtn.type = 'button'; renameArchiveBtn.className = 'menu_button';
+    renameArchiveBtn.textContent = '重命名存档';
+    refreshArchivesBtn.after(renameArchiveBtn);
+    renameArchiveBtn.addEventListener('click', async () => {
+        const row = archiveRows.find(item => item.key === archiveSelector.value);
+        if (!row) { toastr.warning('请先选择存档。'); return; }
+        const title = prompt('修改存档名称：', row.name || row.comment);
+        if (title === null) return;
+        try { await renameArchivedLedger(row.worldbook, row.entryKey, title); await updateArchiveList(); }
+        catch (error) { toastr.error(error.message); }
+    });
     refreshArchivesBtn.addEventListener("click", updateArchiveList);
 
     restoreArchiveBtn.addEventListener("click", async () => {
@@ -312,8 +329,12 @@ export function bindHistoriographyEvents() {
             toastr.warning("请先选择一个要回溯的总结！", "设置不明");
             return;
         }
-        if (confirm("重新启用选中的原归档条目？\n如有其他启用的总结，会先将其归档。恢复后继续写入选中的原条目，同时恢复相关知识库选择和楼层显示。旧归档按总结进度处理，无法判断范围的相关旧库会停用。向量数据不会删除。")) {
-            await restoreArchivedLedger(selectedKey);
+        if (confirm("切换到存档对应的聊天文件，并恢复选中的存档？\n如有其他启用的总结，会先将其归档。恢复后继续写入选中的原条目，同时恢复相关知识库选择和楼层显示。旧归档按总结进度处理，无法判断范围的相关旧库会停用。向量数据不会删除。")) {
+            try {
+                const row = archiveRows.find(item => item.key === selectedKey);
+                if (!row) throw new Error('请刷新存档列表后重试。');
+                await restoreArchiveInOriginalChat(row);
+            } catch (error) { toastr.error(error.message); }
             updateArchiveList(); // 回溯后刷新列表
         }
     });
