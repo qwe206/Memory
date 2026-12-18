@@ -114,7 +114,7 @@ dialog.am-memory-ui {
   border: 1px solid var(--am-line) !important; border-radius: 14px !important;
   overflow: hidden !important; box-shadow: 0 20px 64px #0005;
 }
-#amily2_profile_modal:not([open]) { display: none !important; }
+#amily2_profile_modal:not([open]), dialog.am-memory-ui:not([open]) { display: none !important; }
 #amily2_profile_modal[open] { display: block !important; }
 #amily2_profile_modal::backdrop, dialog.am-memory-ui::backdrop { background: var(--am-overlay); }
 .am-memory-ui .am-profile-dialog { display: flex; flex-direction: column; width: 100% !important; max-height: calc(100dvh - 34px) !important; padding: 0 !important; background: var(--am-bg) !important; border: 0 !important; overflow: hidden !important; }

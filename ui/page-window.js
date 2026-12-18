@@ -102,7 +102,10 @@ export function showHtmlModal(title, htmlContent, options = {}) {
 
     const restoreDialog = () => {
         if (closed || !dialogElement[0].isConnected) return;
-        if (options.shouldReopen?.() !== false) dialogElement[0].showModal();
+        if (options.shouldReopen?.() !== false) {
+            dialogElement[0].hidden = false;
+            dialogElement[0].showModal();
+        }
         else { onCancel?.(); closeDialog(); }
     };
 
@@ -112,7 +115,10 @@ export function showHtmlModal(title, htmlContent, options = {}) {
         buttons.prop('disabled', true);
         try {
             const pending = onOk ? onOk(dialogElement) : true;
-            if (options.background && dialogElement[0].open) dialogElement[0].close();
+            if (options.background && dialogElement[0].open) {
+                dialogElement[0].close();
+                dialogElement[0].hidden = true;
+            }
             const shouldClose = await pending;
             if (shouldClose !== false) closeDialog(true);
             else if (options.background) restoreDialog();
